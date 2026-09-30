@@ -295,7 +295,7 @@ HYPO_PANIC_FACTOR_BASE = 1.0  # How much extra is eaten, scaled by 1/s3
 HYPO_DETECTION_AWAKE_MINUTES = 5.0  # Detection delay awake
 HYPO_DETECTION_ASLEEP_LAMBDA = 30.0  # Exponential mean for detection delay asleep (severe hypo bypasses this)
 
-# HGO is Hill-suppressed by insulin and sets the basal share of daily insulin, ~47% at these values.
+# HGO is Hill-suppressed by insulin and sets the basal share of daily insulin, ~46% at these values.
 HGO_BASE_GRAMS_PER_HOUR = 4.95  # balanced reference rate for basal sizing (ideal_basal = HGO_BASE * 24 * weight/75 * is / ICR)
 HGO_UNSUPPRESSED_GRAMS_PER_HOUR = 10.8  # Rate with no insulin (DKA-like)
 HGO_SUPPRESSED_FLOOR_GRAMS_PER_HOUR = 3.6  # Maximum suppression
