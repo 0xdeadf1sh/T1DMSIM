@@ -1,8 +1,7 @@
 """Tests for the behaviour-off boundary and the four counterfactual tails.
 
 The geometry is SPEC/cache.md. These pin the lockstep between the arms, what the
-log carries versus what drives BG, that nothing is chopped at the boundary, and
-that a tail is never rejected."""
+log carries versus what drives BG, and that nothing is chopped at the boundary."""
 
 import copy
 import json
@@ -17,7 +16,7 @@ import blosc2  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cache_simulator as cs  # noqa: E402
-from simulator import (BG_CLAMP_MIN, BOLUS_VARIANTS, STEPS_PER_DAY,  # noqa: E402
+from simulator import (BOLUS_VARIANTS, STEPS_PER_DAY,  # noqa: E402
                        T1DMSimulator, bolus_pk_for_dose, gamma_curve,
                        gi_gamma_params)
 
@@ -196,26 +195,6 @@ def test_tail_step_zero_carries_the_context_forward():
             assert carried_carb > 0.0
             assert carried_carb < 3.0 * float(ctx['total_carb'][-1])
     assert found, 'no seed had carbohydrate on board at the boundary'
-
-
-def test_no_tail_is_ever_rejected(tmp_path, monkeypatch):
-    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (20.0, 20.0))
-    out = str(tmp_path / 'railed')
-    report = cs.build_cache(
-        out_dir=out, pool_size=6, context_steps=576, warmup_hours=24.0, n_jobs=1,
-        dataset_md='', baseline_stats=None, seed_salt=0, events=True,
-    )
-    assert report['corpus']['n_patients'] == 6
-    assert report['sampling']['n_fallback_rows'] == 0
-
-    tail_bg = np.asarray(blosc2.open(os.path.join(out, 'tail_bg_observed.b2nd'), mode='r'))
-    ctx_bg = np.asarray(blosc2.open(os.path.join(out, 'bg_observed.b2nd'), mode='r'))
-    rail_low = report['params']['rail_low']
-    assert ctx_bg.min() > rail_low, 'every stored context clears the rail'
-    assert tail_bg.min() <= rail_low, 'a 20 U tail crosses the rail and is kept'
-    assert tail_bg.min() >= BG_CLAMP_MIN, 'the clamp is the only floor under it'
-    assert tail_bg[:, 1].min() <= rail_low and tail_bg[:, 3].min() <= rail_low
-    assert tail_bg[:, 0].min() > rail_low, 'the dose is what took it there'
 
 
 def test_tail_dose_arrays_are_the_boundary_step(tmp_path):

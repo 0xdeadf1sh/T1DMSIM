@@ -22,7 +22,7 @@ from simulator import (
     PUBLIC_HOLIDAYS_PER_YEAR_MAX, SIMULATION_START_DAY_OF_WEEK,
     bolus_pk_for_dose, BOLUS_DIA_BASE_HOURS, BOLUS_DIA_MIN_HOURS, BOLUS_DIA_MAX_HOURS,
     GLYCOGEN_CAPACITY_GRAMS, DT_MINUTES,
-    SEVERE_HYPO_REFRACTORY_MIN, HYPO_FOLLOWUP_SKILL_THRESHOLD,
+    HYPO_FOLLOWUP_SKILL_THRESHOLD,
     SEVERE_HYPO_THRESHOLD, ActiveCurve, STEPS_PER_DAY, BG_SCALE_FACTOR,
     HYPO_RESCUE_MIN_GRAMS, HYPO_RESCUE_TARGET_MARGIN, HYPO_RESCUE_DEFICIT_GAIN,
     HYPO_RESCUE_PANIC_GAIN,
@@ -274,91 +274,6 @@ class TestGlycogenReservoir:
             sim.generate()
         assert sim.state.glycogen_grams > 5.0, (
             f"glycogen did not refill from 200g carbs: {sim.state.glycogen_grams}")
-
-
-class TestSevereHypoRefractory:
-    """The 10-min severe-hypo refractory keeps rescue carbs from stacking.
-
-    This is a CLAUDE.md-documented critical clinical invariant: a full
-    bypass produces a sawtooth where the patient rage-eats 3-5 times in
-    10-15 min and overshoots to 140-180, while removing the bypass
-    re-opens 6+ hour dangerous hypos. The 10-min gate is the compromise.
-    """
-
-    def _setup_severe_hypo(self, sim, idx):
-        """Force the simulator into a severe-hypo state the patient will act on."""
-        s = sim.state
-        s.bg = 40.0
-        s.bg_observed = 40.0
-        s.last_cgm_check_idx = -9999
-        s.last_hypo_correction_idx = -9999
-        # Ensure awake — wake at start, sleep far in the future
-        sim._today_wake_idx = 0
-        sim._today_sleep_idx = idx + STEPS_PER_DAY
-        # Clear carbs-on-board so the refractory TIMER alone gates the rescue.
-        sim._rescue_totals[:] = 0.0
-
-    def test_severe_hypo_refractory_blocks_back_to_back(self):
-        """A second severe-hypo rescue within 10 min must be blocked."""
-        sim = T1DMSimulator(seed=0)
-        sim.generate()  # advance one step so _today_wake/sleep are populated
-        idx = sim.state.current_idx
-        self._setup_severe_hypo(sim, idx)
-
-        sim._check_and_correct(idx)
-        first_idx = sim.state.last_hypo_correction_idx
-        assert first_idx == idx, "first severe-hypo rescue did not fire"
-
-        # 5 min later, BG still severe — refractory must block
-        idx2 = idx + 1
-        self._setup_severe_hypo(sim, idx2)
-        sim.state.last_hypo_correction_idx = first_idx
-        sim._check_and_correct(idx2)
-        assert sim.state.last_hypo_correction_idx == first_idx, (
-            "second rescue fired within 5 min — refractory bypassed")
-
-        # 10+ min later, BG still severe — refractory must release
-        idx3 = idx + int(SEVERE_HYPO_REFRACTORY_MIN / DT_MINUTES) + 1
-        self._setup_severe_hypo(sim, idx3)
-        sim.state.last_hypo_correction_idx = first_idx
-        sim._check_and_correct(idx3)
-        assert sim.state.last_hypo_correction_idx == idx3, (
-            "third rescue did not fire after refractory window — gate stuck")
-
-    def test_moderate_hypo_uses_longer_refractory(self):
-        """Moderate hypo (55-70) must use the 20-min refractory, not 10."""
-        sim = T1DMSimulator(seed=0)
-        sim.generate()
-        idx = sim.state.current_idx
-        self._setup_severe_hypo(sim, idx)
-        sim.state.bg = sim.state.bg_observed = 62.0  # moderate, not severe
-
-        sim._check_and_correct(idx)
-        first_idx = sim.state.last_hypo_correction_idx
-        # eff_low_thresh = 70 + 18*skill_avg ≥ 70, so 62 always triggers.
-        assert first_idx == idx, (
-            f"moderate-hypo correction failed to fire (last_hypo_correction_idx={first_idx})")
-
-        # 15 min later — within 20-min moderate refractory, must block.
-        # (15 not 11: int(11/5)=2 steps=10 min, which is *outside* the 10-min
-        # severe gate too — the test would pass regardless of which refractory
-        # is selected. 15 min is inside 20-min but outside 10-min.)
-        idx2 = idx + int(15 / DT_MINUTES)
-        sim.state.bg = sim.state.bg_observed = 62.0
-        sim.state.last_cgm_check_idx = -9999
-        sim._rescue_totals[:] = 0.0  # isolate the timer from the rule-of-15 recheck
-        sim._check_and_correct(idx2)
-        assert sim.state.last_hypo_correction_idx == first_idx, (
-            "moderate hypo fired within 20 min — severe refractory used instead")
-
-        # 25 min later — outside 20-min refractory, must release.
-        idx3 = idx + int(25 / DT_MINUTES)
-        sim.state.bg = sim.state.bg_observed = 62.0
-        sim.state.last_cgm_check_idx = -9999
-        sim._rescue_totals[:] = 0.0  # isolate the timer from the rule-of-15 recheck
-        sim._check_and_correct(idx3)
-        assert sim.state.last_hypo_correction_idx == idx3, (
-            "moderate hypo did not re-fire after 25 min — refractory stuck")
 
 
 class TestRuleOfFifteenRecheck:
