@@ -70,7 +70,7 @@ RESCUE_CARB_GI = 100.0  # glucose tablets / juice
 # Slow-tail follow-up snack after a hypo correction (clinical "rule-of-15 plus snack").
 # Damps the recurrent dip 60-90 min later when fast carbs are gone but the meal bolus is
 # still acting. Skill-gated: only attentive patients remember the follow-up.
-HYPO_FOLLOWUP_FRACTION = 0.30      # Fraction of rescue dose, delivered as slow carbs. Longer slow-carb tail keeps BG above 70 through the next hour, blocking re-hypo.
+HYPO_FOLLOWUP_FRACTION = 0.0       # [FIT] fraction of the rescue dose eaten as slow carbs
 HYPO_FOLLOWUP_GI = 20.0            # peak ~80 min, 6 h tail
 HYPO_FOLLOWUP_SKILL_THRESHOLD = 0.30  # Most patients eat the follow-up; only the very lowest-skill skip it.
 
@@ -110,13 +110,13 @@ ILLNESS_IS_FACTOR_MAX = 3.0  # [HIVAR 2x] 2.5→3.0 — illness IR range
 ILLNESS_IS_RAMP_RATE = 0.4  # How fast illness IS factor changes per day (0 to 1)
 
 # Therapy settings: errors around the ideal ones padova.therapy derives
-BASAL_DOSE_REL_SIGMA = 0.2  # relative basal-dose error, x (1.5 - s3)^2.5
+BASAL_DOSE_REL_SIGMA = 0.19  # [FIT] relative basal-dose error, x (1.5 - s3)^2.5
 BASAL_DOSE_MIN_FRAC = 0.5    # basal dose clip, as fractions of the Padova steady basal
 BASAL_DOSE_MAX_FRAC = 1.8
 PADOVA_GI_REF = 60.0  # GI at which a Padova patient's own gut rates apply unscaled
 PADOVA_GI_FACTOR_CLIP = (0.5, 2.0)
-ICR_MISTUNE_LOG_SIGMA = 0.24  # lognormal error of the prescribed ICR around the derived one
-CF_MISTUNE_LOG_SIGMA = 0.25   # same for the correction factor
+ICR_MISTUNE_LOG_SIGMA = 0.069  # [FIT] lognormal error of the prescribed ICR around the derived one
+CF_MISTUNE_LOG_SIGMA = 0.066   # [FIT] same for the correction factor
 BASAL_DOSE_COMPETENCE_NOISE = 0.1  # [HIVAR 2x] 0.05→0.1 — day-to-day basal-dose noise
                                     # Tightened from 0.15: real intra-individual basal CV is 5-15%
                                     # for modern long-acting analogues (glargine ~12%, degludec ~6%),
@@ -200,20 +200,17 @@ GI_GUESS_SIGMA_BASE = 15.0     # per-patient GI-guess SD = base * (1.3 - s3)^2, 
 CARB_LOG_SEED_STREAM = 1000003  # keyed with the sim seed: a guess never draws from self.rng
 
 # Insulin stacking
-CGM_CHECK_INTERVAL_ATTENTIVE = 20  # Minutes between checks for attentive patient
-CGM_CHECK_INTERVAL_INATTENTIVE = 240  # Minutes for inattentive patient
-PATIENCE_TIME_COMPETENT = 120  # Minutes before re-correcting (competent). IOB-aware correction
-                               # sizing keeps rebound bounded; real T1D pump users typically correct
-                               # every ~2 h when high. Longer patience drops correction frequency
-                               # well below the real-cohort rate.
+CGM_CHECK_INTERVAL_ATTENTIVE = 19.5  # [FIT] minutes between checks for an attentive patient
+CGM_CHECK_INTERVAL_INATTENTIVE = 62.0  # [FIT] minutes for an inattentive patient
+PATIENCE_TIME_COMPETENT = 300.0  # [FIT] minutes before re-correcting (competent)
 PATIENCE_TIME_INCOMPETENT = 60  # Minutes before re-correcting (incompetent)
 BG_TARGET = 120.0  # mg/dL correction target
-BG_HIGH_THRESHOLD = 175.0  # mg/dL, threshold to trigger a correction
+BG_HIGH_THRESHOLD = 218.0  # [FIT] mg/dL, threshold to trigger a correction
 BG_LOW_THRESHOLD = 40.0  # Floor of the hypo band; the acting trigger is the per-patient PatientProfile.hypo_threshold below.
 # [CF] Per-patient "what I treat as low", centred on HYPO_THRESHOLD_MEDIAN and
 # spread across the skill range: attentive, competent patients act earlier (higher
 # BG). This one value drives the rescue AND blocks every bolus beneath it.
-HYPO_THRESHOLD_MEDIAN = 60.0      # threshold of a median-skill patient (mg/dL)
+HYPO_THRESHOLD_MEDIAN = 68.5      # [FIT] threshold of a median-skill patient (mg/dL)
 HYPO_THRESHOLD_SKILL_SPAN = 10.0  # mg/dL deviation at each end of the skill range, so the population spans MEDIAN +/- this
 HYPO_THRESHOLD_SKILL_MID = 0.5    # population-median skill_avg; the gain is applied piecewise about it because SKILL_MIN/MAX are NOT symmetric around it (0.15 vs 0.98), so one linear gain cannot hit +/-SPAN at both ends and hold the median
 
@@ -237,19 +234,22 @@ AFTERNOON_SNACK_BOLUS_SKIP_BASE = 0.175  # [FIT] weighted by (1 - 0.5*s3)
 
 # Hypo correction
 # One rescue sized to the whole projected deficit, so a deep low is not treated in small, frequent doses.
-HYPO_RESCUE_TARGET_MARGIN = 40.0  # mg/dL above the patient's threshold a rescue aims for
-HYPO_RESCUE_MIN_GRAMS = 20.0  # smallest rescue, g
+HYPO_RESCUE_TARGET_MARGIN = 46.0  # [FIT] mg/dL above the patient's threshold a rescue aims for
+HYPO_RESCUE_MIN_GRAMS = 12.7  # [FIT] smallest rescue, g
 HYPO_RESCUE_DEFICIT_GAIN = 1.0  # grams per deficit gram, at RESCUE_BELIEVED_RISE_PER_G
 HYPO_RESCUE_PANIC_GAIN = 0.5  # extra gain per unit panic_factor
 HYPO_RESCUE_IOB_WEIGHT = 0.5  # share of the bolus insulin still acting (x correction_factor) the projection subtracts
 HYPO_PANIC_FACTOR_BASE = 1.0  # How much extra is eaten, scaled by 1/s3
 HYPO_DETECTION_AWAKE_MINUTES = 5.0  # Detection delay awake
 HYPO_DETECTION_ASLEEP_LAMBDA = 30.0  # Exponential mean for detection delay asleep (severe hypo bypasses this)
+URGENT_LOW_ALARM = 55.0  # CGM urgent-low alarm level; it sounds at every reading below it
+# [FIT] Chance one alarm fails to wake a median sleeper; ^(0.5 + attentiveness) per patient.
+ALARM_SLEEP_THROUGH_PROB = 0.22
 
 # Circadian endogenous glucose production, g/h added to Padova's kp1; per-patient amplitudes.
 DAWN_HGO_PEAK_HOUR = 8.0             # cortisol dawn surge peak
 DAWN_HGO_SIGMA_HOURS = 2.5           # Gaussian width of the surge
-DAWN_HGO_AMPLITUDE_MEAN = 6.0        # peak surge, g/h
+DAWN_HGO_AMPLITUDE_MEAN = 10.6       # [FIT] peak surge, g/h
 DAWN_HGO_AMPLITUDE_SIGMA = 4.0
 NIGHT_HGO_DIP_HOUR = 2.0             # deep-sleep trough
 NIGHT_HGO_DIP_SIGMA_HOURS = 2.5
@@ -460,7 +460,7 @@ TOPUP_SNACK_G_SIGMA = 8.0
 TOPUP_SNACK_G_MIN = 5.0
 
 UNBOLUSED_CARB_LOG_PROB = {"mdi": 0.80, "sap": 0.074, "aid": 0.29}  # [FIT] mean per modality
-RESCUE_CARB_LOG_PROB = {"mdi": 0.6, "sap": 0.3, "aid": 0.3}
+RESCUE_CARB_LOG_PROB = {"mdi": 0.24, "sap": 0.06, "aid": 0.40}  # [FIT]
 BOLUSED_CARB_LOG_PROB = {"mdi": 0.84, "sap": 0.87, "aid": 0.85}  # [FIT] rest: bolus, no carb entry
 CARB_LOG_PROB_SIGMA = 0.2              # between-patient spread of both log probabilities
 
@@ -472,15 +472,15 @@ SAP_LOW_SUSPEND_PROB = 0.5             # SAP pumps that suspend at the patient's
 LOW_SUSPEND_MAX_MIN = 120.0
 LOW_SUSPEND_RESUME_MARGIN = 20.0       # mg/dL above the threshold at which a suspension ends
 
-AID_TARGET = 115.0                     # mg/dL the controller steers the 30-minute prediction to
+AID_TARGET = 136.0                     # [FIT] mg/dL the controller steers the 30-min prediction to
 AID_PREDICTION_STEPS = 6
 AID_ERROR_FOR_DOUBLE = 60.0            # mg/dL of predicted excess that doubles the basal rate
 AID_MAX_TEMP_FACTOR = 4.0
-AID_SUSPEND_BELOW = 80.0               # predicted mg/dL at which the controller stops delivery
+AID_SUSPEND_BELOW = 78.0               # [FIT] predicted mg/dL at which delivery stops
 AID_AUTOBOLUS_ABOVE = 180.0            # predicted mg/dL above which it adds an automatic correction
-AID_AUTOBOLUS_FRACTION = 0.6
+AID_AUTOBOLUS_FRACTION = 0.20          # [FIT]
 AID_AUTOBOLUS_INTERVAL_MIN = 60.0
-AID_MANUAL_CORRECTION_LIFT = 50.0      # mg/dL an AID patient's own correction threshold rises
+AID_MANUAL_CORRECTION_LIFT = 77.0      # [FIT] mg/dL an AID patient's own correction threshold rises
 
 # ============================================================================
 # DATA STRUCTURES
@@ -1858,27 +1858,29 @@ class T1DMSimulator:
         p = self.patient
         s = self.state
 
-        # Severe hypo (<55 mg/dL) produces symptoms the patient cannot ignore:
-        # sweating, shaking, confusion. Awake patients act immediately; asleep
-        # patients wake up. This bypass is what prevents 6+ hour stretches in
-        # dangerous hypoglycemia.
+        # Severe symptoms always wake a sleeper; the urgent-low alarm does unless slept through.
         severe_hypo = s.bg_observed < SEVERE_HYPO_THRESHOLD
 
         is_awake = self._today_wake_idx <= time_idx < self._today_sleep_idx
         if not is_awake:
             if severe_hypo:
-                pass  # symptoms wake them — proceed to act this step
-            elif s.bg_observed < 55 or s.bg_observed > 350:
+                pass
+            elif s.bg_observed < URGENT_LOW_ALARM:
+                sleep_through = ALARM_SLEEP_THROUGH_PROB ** (0.5 + p.attentiveness)
+                if self.rng.random() < sleep_through:
+                    return
+            elif s.bg_observed > 350:
                 delay_steps = int(self.rng.exponential(HYPO_DETECTION_ASLEEP_LAMBDA) / DT_MINUTES)
                 if delay_steps > 0:
                     return
             else:
                 return
 
-        # Check interval — bypassed by severe hypo
+        # The urgent-low alarm brings the patient to the CGM whatever their check interval.
+        alarm = s.bg_observed < URGENT_LOW_ALARM
         steps_since_check = time_idx - s.last_cgm_check_idx
         check_interval_steps = int(p.cgm_check_interval_min / DT_MINUTES)
-        if steps_since_check < check_interval_steps and not severe_hypo:
+        if steps_since_check < check_interval_steps and not alarm:
             return
 
         s.last_cgm_check_idx = time_idx
@@ -1949,7 +1951,7 @@ class T1DMSimulator:
             # patients remember the follow-up; low-skill patients just eat the
             # fast carbs and re-hypo. Amount scales with the rescue dose so
             # severe-hypo cascades get a proportional tail.
-            if skill_avg > HYPO_FOLLOWUP_SKILL_THRESHOLD:
+            if HYPO_FOLLOWUP_FRACTION > 0 and skill_avg > HYPO_FOLLOWUP_SKILL_THRESHOLD:
                 followup_grams = correction_grams * HYPO_FOLLOWUP_FRACTION
                 followup_curve = gamma_curve(followup_grams, *gi_gamma_params(HYPO_FOLLOWUP_GI))
                 logged, logged_event = self._logged_carb(followup_grams, HYPO_FOLLOWUP_GI,

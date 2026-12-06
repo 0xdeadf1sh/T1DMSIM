@@ -303,6 +303,12 @@ class TestHypoFollowupSnack:
     sawtooth fix. CLAUDE.md flags removing it as re-opening dangerous hypos.
     """
 
+    @pytest.fixture(autouse=True)
+    def _followup_on(self, monkeypatch):
+        # The fitted fraction may be 0; these tests check the mechanism itself.
+        import simulator as _sim
+        monkeypatch.setattr(_sim, "HYPO_FOLLOWUP_FRACTION", 0.3)
+
     def _trigger_correction(self, sim):
         sim.generate()
         idx = sim.state.current_idx

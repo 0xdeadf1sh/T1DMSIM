@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from simulator import (
     generate_patient, SKILL_MIN, SKILL_MAX,
     BOLUS_VARIANTS, BASAL_VARIANTS, BASAL_DOSE_INTERVAL_HOURS,
+    ICR_MISTUNE_LOG_SIGMA, CF_MISTUNE_LOG_SIGMA,
 )
 import padova  # noqa: E402
 
@@ -85,8 +86,9 @@ class TestPhysiologicalParameters:
             _, icr, cf = padova.therapy(p.padova, p.padova_x0)
             ratios.append((p.icr / icr, p.correction_factor / cf))
         log_r = np.log(np.array(ratios))
-        assert np.all(np.abs(np.median(log_r, axis=0)) < 0.15)
-        assert np.all(log_r.std(axis=0) > 0.1)
+        sigma = np.array([ICR_MISTUNE_LOG_SIGMA, CF_MISTUNE_LOG_SIGMA])
+        assert np.all(np.abs(np.median(log_r, axis=0)) < sigma)
+        assert np.all(np.abs(log_r.std(axis=0) / sigma - 1) < 0.4)
 
     def test_basal_duration_matches_assigned_analogue(self):
         """Each patient is assigned one long-acting basal analogue; its PK
