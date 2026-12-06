@@ -68,7 +68,7 @@ Blood glucose comes from the UVA/Padova model in [`padova.py`](padova.py): 13 st
 - bolus and pump-basal insulin into the subcutaneous depot;
 - MDI long-acting basal as plasma insulin appearance, the Bateman curve of the patient's analogue.
 
-The day's physiology modulates the parameters. An insulin-resistance multiplier divides insulin action on uptake (`Vmx`) and on production (`kp3`). The dawn surge, the deep-sleep trough and the delayed rebound after a large meal add to endogenous production (`kp1`). Alcohol scales production down, and AR(1) noise scales gut and subcutaneous absorption. The CGM reads interstitial glucose times AR(1) proportional noise.
+The day's physiology modulates the parameters. An insulin-resistance multiplier divides insulin action on uptake (`Vmx`) and on production (`kp3`). The dawn surge, the deep-sleep trough and the delayed rebound after a large meal add to endogenous production (`kp1`). Alcohol scales production down, and AR(1) noise scales subcutaneous insulin absorption (`ka1`, `ka2`); the matching gut-absorption noise is present with its sigma at zero. The CGM reads interstitial glucose times AR(1) proportional noise.
 
 The model has no glucagon counter-regulation: an untreated low keeps falling. Exported BG is clamped to 1-400 mg/dL, below the CGM reporting floor of 40 mg/dL, while the model state is not clamped. The algebra is in [`docs/math.md`](docs/math.md).
 
@@ -90,7 +90,7 @@ Skills are mapped through a sigmoid and clipped to a configurable range (default
 |---|---|---|
 | `padova` | Log/logit-normal fitted to simglucose's 10 adults (`padova_adults.json`), within 1.25× of their range, with insulin potency scaled by `INSULIN_POTENCY_SCALE` | All glucose-insulin kinetics, body weight and the interstitial lag |
 | `icr`, `correction_factor`, `basal_dose` | Lognormal error around the settings `padova.therapy` derives; the basal error shrinks with s3 | The patient's therapy |
-| `modality` | MDI with `MODALITY_MDI_FRACTION`, else a pump running AID with `PUMP_AID_FRACTION`, else sensor-augmented | Injections or pump; pump basal profile, low suspend, automated delivery |
+| `modality` | MDI with `MODALITY_MDI_FRACTION`, else a pump running AID with `PUMP_AID_FRACTION`, else sensor-augmented; an AID controller auto-boluses with `AID_AUTOBOLUS_USER_FRACTION` | Injections or pump; pump basal profile, low suspend, automated delivery |
 | `meal_appetite` | Lognormal, clipped | Per-meal carb amount |
 | `bolus_type` | Uniform over `BOLUS_VARIANTS` | Aspart, lispro, faster aspart or ultra-rapid lispro bolus PK |
 | `basal_type` | Uniform over `BASAL_VARIANTS` | Glargine U100 (73h), glargine U300 (101h) or degludec (133h) basal PK |
@@ -120,7 +120,7 @@ Modifiers applied on top of the diurnal pattern:
 
 - **Bolus insulin**: dosed per meal from a carb count carrying skill-dependent error, with competent patients pre-bolusing and duration of action scaling as `√dose` about a 5U reference, so larger doses act longer and peak slightly later. Almost every dose is preceded by a glance at the CGM: below the patient's own hypo threshold the bolus is skipped and the meal carbs go untreated, and within `BOLUS_REDUCE_MARGIN` (30 mg/dL) above it the dose is cut. A main meal's bolus is forgotten outright with probability `MEAL_BOLUS_SKIP_BASE_PROB` (0.048) × (1 − s3); an extra snack's with 0.1 × (1 − s3), and the mid-afternoon slot's with `AFTERNOON_SNACK_BOLUS_SKIP_BASE` (0.175) × (1 − 0.5·s3).
 
-- **Corrections**: the CGM is checked at skill-dependent intervals, high-competence patients subtracting insulin-on-board before correcting and attentive ones acting on BG *trends* preemptively, while BG above `RAGE_BOLUS_BG_THRESHOLD` (300 mg/dL) can trigger rage bolusing. Below `SEVERE_HYPO_THRESHOLD` (25 mg/dL) the rescue bypasses the check interval altogether. What counts as low is one number per patient — a `hypo_threshold` spanning 50-70 mg/dL across the skill range, higher for the attentive and competent — and that single value fires the rescue and gates every bolus. Before eating again the patient nets off the rescue carbohydrate still absorbing, in a competence-scaled fraction, so one low is treated once rather than every few minutes; a rage-eat roll, likelier the less competent the patient, drops that arithmetic and treats on the reading alone. Every rescue queues a six-hour basal stand-down envelope, so the forward basal pipeline does not clear glucose while the patient is recovering.
+- **Corrections**: the CGM is checked at skill-dependent intervals, high-competence patients subtracting insulin-on-board before correcting and attentive ones acting on BG *trends* preemptively, while BG above `RAGE_BOLUS_BG_THRESHOLD` (300 mg/dL) can trigger rage bolusing. AID patients correct manually only well above their controller's range and leave rising trends to it. CGM alerts bring the patient to the sensor whatever the check interval: a low alert below `LOW_ALERT` (70 mg/dL) while awake, dismissed with `LOW_ALERT_IGNORE_PROB`, and an urgent-low alarm below `URGENT_LOW_ALARM` (55 mg/dL) that a sleeping patient sleeps through with a chance that falls with attentiveness; below `SEVERE_HYPO_THRESHOLD` (25 mg/dL) symptoms always wake them. What counts as low is one number per patient — a `hypo_threshold` spanning 58.5-78.5 mg/dL across the skill range, higher for the attentive and competent — and that single value fires the rescue and gates every bolus. Before eating again the patient nets off the rescue carbohydrate still absorbing, in a competence-scaled fraction, so one low is treated once rather than every few minutes; a rage-eat roll, likelier the less competent the patient, drops that arithmetic and treats on the reading alone. Every rescue queues a six-hour basal stand-down envelope, so the forward basal pipeline does not clear glucose while the patient is recovering.
 
 - **Alcohol**: more likely on weekends, holidays, and rare event days, it suppresses endogenous glucose production by 30–70% for 4–8 hours starting 1–2 hours after drinking, causing the delayed nocturnal lows common in real T1DM patients.
 
@@ -239,7 +239,7 @@ Curves: (1) Blood Glucose, (2) Carbs (logged) — the true absorption curve trai
 
 ## Comparison Against Real-World Datasets
 
-[`diff/README.md`](diff/README.md) scores the simulator against three real CGM corpora — OhioT1DM, ShanghaiT1DM, and AZT1D — across distributional, variability, temporal, and episode metrics. The population is tuned against a separate record, so the report is a measurement of the distance to those cohorts, not a fit to them.
+[`diff/README.md`](diff/README.md) scores the simulator against three real CGM corpora — OhioT1DM, ShanghaiT1DM, and AZT1D — across distributional, variability, temporal, and episode metrics. The population is tuned against a separate record, so the report is a measurement of the distance to those cohorts, not a fit to them. Its figures were generated before the UVA/Padova engine and describe the earlier model.
 
 
 ## UVA/Padova Engine
