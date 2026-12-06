@@ -479,6 +479,7 @@ AID_MAX_TEMP_FACTOR = 4.0
 AID_SUSPEND_BELOW = 78.0               # [FIT] predicted mg/dL at which delivery stops
 AID_AUTOBOLUS_ABOVE = 180.0            # predicted mg/dL above which it adds an automatic correction
 AID_AUTOBOLUS_FRACTION = 0.20          # [FIT]
+AID_AUTOBOLUS_USER_FRACTION = 0.4      # [FIT] controllers that auto-bolus; the rest only set rates
 AID_AUTOBOLUS_INTERVAL_MIN = 60.0
 AID_MANUAL_CORRECTION_LIFT = 77.0      # [FIT] mg/dL an AID patient's own correction threshold rises
 
@@ -556,6 +557,7 @@ class PatientProfile:
     bolused_log_prob: float = 0.9
     pump_basal_shape: np.ndarray = field(default_factory=lambda: np.ones(24))  # hourly, mean 1
     pump_low_suspend: bool = False
+    aid_autobolus: bool = False  # this AID controller adds automatic corrections
 
 
 @dataclass
@@ -927,6 +929,8 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
     shape[PUMP_BASAL_DAWN_HOURS[0]:PUMP_BASAL_DAWN_HOURS[1]] += PUMP_BASAL_DAWN_BOOST
     profile.pump_basal_shape = shape / shape.mean()
     profile.pump_low_suspend = profile.modality == "sap" and bool(rng.random() < SAP_LOW_SUSPEND_PROB)
+    profile.aid_autobolus = (profile.modality == "aid"
+                             and bool(rng.random() < AID_AUTOBOLUS_USER_FRACTION))
 
     return profile
 
@@ -1236,7 +1240,8 @@ class T1DMSimulator:
             if pred < AID_SUSPEND_BELOW:
                 return 0.0
             interval = AID_AUTOBOLUS_INTERVAL_MIN / DT_MINUTES
-            if pred > AID_AUTOBOLUS_ABOVE and idx - s.aid_last_autobolus_idx >= interval:
+            if (p.aid_autobolus and pred > AID_AUTOBOLUS_ABOVE
+                    and idx - s.aid_last_autobolus_idx >= interval):
                 dose = self._round_dose(AID_AUTOBOLUS_FRACTION * (
                     (pred - AID_TARGET) / p.correction_factor - self._logged_iob(idx)))
                 if dose > 0.0:
@@ -2031,7 +2036,7 @@ class T1DMSimulator:
                 window = s.bg_obs_history[-TREND_CORRECTION_WINDOW_STEPS:]
                 trend = (window[-1] - window[0]) / (TREND_CORRECTION_WINDOW_STEPS - 1)
 
-                if (trend > TREND_HIGH_RATE_THRESHOLD and
+                if (p.modality != "aid" and trend > TREND_HIGH_RATE_THRESHOLD and
                         s.bg_observed > TREND_HIGH_BG_MIN and
                         s.bg_observed <= eff_high_thresh):
                     if self.rng.random() < p.attentiveness:
