@@ -290,6 +290,35 @@ class RowConfig:
     warmup_offset_steps: int = DEFAULT_WARMUP_OFFSET_STEPS
     tail_reject_below: float = 0.0
     rail_pin_min: float = DEFAULT_RAIL_PIN_MIN
+    modality: str = 'mixed'
+
+
+MODALITIES = ('mixed', 'mdi', 'sap', 'aid')
+
+
+def modality_shares(modality: str) -> tuple[float, float]:
+    """(MDI share, AID share of pumps) for a ``--modality`` choice; mixed is the simulator's."""
+    ns = T1DMSimulator.__init__.__globals__
+    aid = ns['PUMP_AID_FRACTION']
+    shares = {'mixed': (ns['MODALITY_MDI_FRACTION'], aid), 'mdi': (1.0, aid),
+              'sap': (0.0, 0.0), 'aid': (0.0, 1.0)}
+    if modality not in shares:
+        raise ValueError(f'modality must be one of {MODALITIES}, got {modality!r}')
+    return shares[modality]
+
+
+def _new_simulator(seed: int, modality: str) -> T1DMSimulator:
+    """A simulator whose patient is drawn at ``modality``'s shares, set only for the draw."""
+    if modality == 'mixed':
+        return T1DMSimulator(seed=seed)
+    ns = T1DMSimulator.__init__.__globals__  # the namespace generate_patient reads
+    keys = ('MODALITY_MDI_FRACTION', 'PUMP_AID_FRACTION')
+    saved = tuple(ns[k] for k in keys)
+    ns.update(zip(keys, modality_shares(modality)))
+    try:
+        return T1DMSimulator(seed=seed)
+    finally:
+        ns.update(zip(keys, saved))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -466,7 +495,7 @@ def simulate_to_boundary(
     ``cfg.warmup_steps`` plus the row's own offset advance unstored, then
     ``cfg.context_steps`` are stored. Every statistic reads the CONTEXT alone."""
     draws = row_draws(seed, cfg)
-    sim = T1DMSimulator(seed=int(seed))
+    sim = _new_simulator(int(seed), cfg.modality)
     gen = sim.generate
 
     for _ in range(cfg.warmup_steps + draws.warmup_offset):
@@ -997,6 +1026,7 @@ def _finalize_report(
         'tail_channels': params['tail_channels'],
         'tail_reject_below': params['tail_reject_below'],
         'modality_mdi_fraction': params['modality_mdi_fraction'],
+        'pump_aid_fraction': params['pump_aid_fraction'],
         'corpus': {
             'n_patients': n,
             'n_timesteps': T,
@@ -1262,6 +1292,9 @@ def _render_dataset_md(report: dict[str, Any]) -> str:
     lines.append(f'| Tails | {len(tails["arms"])} arms × {tails["tail_steps"]} steps, behaviour off |')
     lines.append(f'| Warmup discarded | {p["warmup_hours"]:.1f} h + U{{0..{p["warmup_offset_steps"] - 1}}} steps |')
     lines.append(f'| Seed salt | {p["seed_salt"]} |')
+    lines.append(f'| Modality | {p.get("modality", "mixed")}: MDI share '
+                 f'{p.get("modality_mdi_fraction", 0.0):g}, AID share of pumps '
+                 f'{p.get("pump_aid_fraction", 0.0):g} |')
     lines.append(f'| Rail filter | discard bg_observed >= {p["rail_high"]:.0f} for '
                  f'{p.get("rail_pin_min", 0.0):g} min, or <= {p["rail_low"]:.0f} mg/dL |')
     lines.append(f'| Tail filter | re-draw the dose while any tail bg_observed < '
@@ -1317,9 +1350,14 @@ def build_cache(
     baseline_stats: str | None = DEFAULT_BASELINE_STATS,
     force: bool = False,
     events: bool = False,
+    modality: str = 'mixed',
 ) -> dict[str, Any]:
     """Build the cache at ``out_dir`` atomically and emit ``dataset_md``."""
     out_dir = os.path.realpath(out_dir)
+    mdi_share, aid_share = modality_shares(modality)
+    if modality != 'mixed' and baseline_stats:
+        print(f'Baseline:           skipped, it is the mixed population, not {modality}')
+        baseline_stats = None
     if pool_size < 1:
         raise ValueError(f'pool_size must be >= 1, got {pool_size}')
     if not rail_low < rail_high:
@@ -1364,8 +1402,10 @@ def build_cache(
         tail_steps=tail_steps,
         warmup_offset_steps=warmup_offset_steps,
         tail_reject_below=tail_reject_below,
+        modality=modality,
     )
     specs = array_specs(cfg, pool_size)
+    print(f'Modality:           {modality} (MDI {mdi_share:g}, AID of pumps {aid_share:g})')
 
     print(f'Pool size:          {pool_size:,}')
     print(f'Context:            {sim_hours} h ({context_steps} steps/patient)')
@@ -1486,7 +1526,9 @@ def build_cache(
             'tail_channels': list(tail_channel_names(events)),
             'skills': list(SKILL_NAMES),
             'cache_format': CACHE_FORMAT_VERSION,
-            'modality_mdi_fraction': float(simulator.MODALITY_MDI_FRACTION),
+            'modality': modality,
+            'modality_mdi_fraction': float(mdi_share),
+            'pump_aid_fraction': float(aid_share),
             'baseline_stats': baseline['source'] if baseline else None,
         }
         report = _finalize_report(acc, params, inventory, side_bytes, bg_dist, baseline)
@@ -1606,6 +1648,10 @@ def main() -> int:
                         help='Also cache each dose as a point event at its onset step '
                              f'({", ".join(EVENT_CHANNELS)}) and fit '
                              f'{NORM_STATS_EVENTS_FILE}.')
+    parser.add_argument('--modality', choices=MODALITIES, default='mixed',
+                        help='Therapy of every patient: mdi, sap (sensor-augmented pump), aid '
+                             '(automated delivery), or the simulator\'s mixed population. '
+                             'Single-modality builds skip the mixed-population baseline.')
     parser.add_argument('--rerender-report', type=str, default=None, metavar='CACHE_DIR',
                         help='Re-emit DATASET.md for an already-built cache from its '
                              'meta.json, without regenerating any trajectories.')
@@ -1650,6 +1696,7 @@ def main() -> int:
         baseline_stats=None if args.no_baseline else args.baseline_stats,
         force=args.force,
         events=args.events,
+        modality=args.modality,
     )
     _print_class_ratios(report)
     return 0

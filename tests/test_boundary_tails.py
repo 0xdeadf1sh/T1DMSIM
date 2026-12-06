@@ -393,6 +393,25 @@ def test_trailing_slash_out_dir_builds(tmp_path):
     assert not (tmp_path / 'slash' / '.partial').exists()
 
 
+@pytest.mark.parametrize('modality,code', [('mdi', 0), ('sap', 1), ('aid', 2)])
+def test_modality_flag_draws_every_patient_on_it(tmp_path, modality, code):
+    out = tmp_path / modality
+    report = cs.build_cache(out_dir=str(out), pool_size=6, context_steps=12, warmup_hours=2.0,
+                            n_jobs=1, dataset_md='', tail_steps=2, modality=modality)
+    assert np.all(np.load(out / cs.MODALITY_FILE) == code)
+    assert report['params']['baseline_stats'] is None
+    mdi, aid = cs.modality_shares(modality)
+    assert report['modality_mdi_fraction'] == mdi and report['pump_aid_fraction'] == aid
+    assert T1DMSimulator.__init__.__globals__['MODALITY_MDI_FRACTION'] == 0.5, 'restored'
+
+
+def test_mixed_modality_keeps_the_seeded_population():
+    cfg = _cfg()
+    for seed in range(4):
+        sim, _, _, _ = cs.simulate_to_boundary(seed, cfg)
+        assert sim.patient.modality == T1DMSimulator(seed=seed).patient.modality
+
+
 def test_redrawn_dose_keeps_the_warmup_offset():
     cfg = _cfg()
     first = cs.row_draws(80, cfg)

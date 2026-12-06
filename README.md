@@ -54,7 +54,10 @@ Trajectory cache for T1DMAI (needs `blosc2`); the format is `../T1DMCOMMON/SPEC/
 
 ```bash
 python cache_simulator.py --out-dir simulator_cache --pool-size 50000
+python cache_simulator.py --out-dir cache_aid --pool-size 50000 --modality aid
 ```
+
+`--modality` is `mixed` (default), `mdi`, `sap` or `aid`.
 
 
 ## Visualizer keys
