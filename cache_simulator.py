@@ -300,7 +300,7 @@ def modality_shares(modality: str) -> tuple[float, float]:
     """(MDI share, AID share of pumps) for a ``--modality`` choice; mixed is the simulator's."""
     ns = T1DMSimulator.__init__.__globals__
     aid = ns['PUMP_AID_FRACTION']
-    shares = {'mixed': (ns['MODALITY_MDI_FRACTION'], aid), 'mdi': (1.0, aid),
+    shares = {'mixed': (ns['MODALITY_MDI_FRACTION'], aid), 'mdi': (1.0, 0.0),
               'sap': (0.0, 0.0), 'aid': (0.0, 1.0)}
     if modality not in shares:
         raise ValueError(f'modality must be one of {MODALITIES}, got {modality!r}')
