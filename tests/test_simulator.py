@@ -606,3 +606,11 @@ class TestInjectCurveUpdatesTotals:
             f"raw-append effect (Δ={delta_b:+.1f}). Either the totals arrays "
             f"are being bypassed, or raw append is being silently honored — "
             f"both violate the documented contract.")
+
+
+def test_mdi_long_acting_basal_starts_at_steady_state():
+    sim = T1DMSimulator(seed=16)
+    p = sim.patient
+    assert p.modality == "mdi" and p.basal_type == "degludec"
+    day = sim.generate_hours(24)['basal_insulin_true'].sum()
+    assert 0.85 < day / p.basal_dose < 1.15, 'pre-t=0 doses are on board from step 0'

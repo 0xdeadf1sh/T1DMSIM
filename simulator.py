@@ -20,11 +20,7 @@ import padova
 DT_MINUTES = 5  # Time step in minutes
 STEPS_PER_DAY = 24 * 60 // DT_MINUTES  # 288 steps per day
 
-# Hours a fresh simulator must run before its state is at steady state, and the
-# canonical value every consumer discards. The basal pipeline starts empty (first
-# events land 2-7 h in) and Bateman PK does not settle until ~36-48 h given the
-# 18-30 h per-patient cadence; a shorter lead-in leaves the trace in a cold-start
-# ramp that peaks near 280 mg/dL. Whole days, so day-of-week arithmetic stays exact.
+# Lead-in every consumer discards, for the reactive basal adjuster to settle; whole days.
 SIMULATOR_WARMUP_HOURS = 48.0
 
 # Skill correlation
@@ -1073,6 +1069,9 @@ class T1DMSimulator:
             bg = float(np.clip(self.rng.normal(bg_mean, BG_INITIAL_SIGMA),
                                BG_INITIAL_FLOOR, BG_CLAMP_MAX))
         self._padova = padova.Padova(p.padova, p.padova_x0)
+        if p.modality == "mdi":
+            # MDI basal enters plasma directly; the SC depot holds only boluses.
+            self._padova.x[[padova.ISC1, padova.ISC2]] = 0.0
         self._padova.set_glucose(bg)
         self._padova_base = self._padova.p.copy()
         self._padova_idx = self.state.current_idx
@@ -1399,6 +1398,21 @@ class T1DMSimulator:
                     self._holiday_set.add(abs_day)
                     break
 
+    def _queue_basal_stack(self, anchor: int, interval: int, per_dose_factor: float) -> None:
+        """Queue at step 0 the tails of the daily doses taken before t=0, so MDI starts steady."""
+        p = self.patient
+        curve = basal_curve(p.basal_dose * per_dose_factor, p.basal_duration_hours * 60,
+                            ka_per_hour=p.basal_ka, ke_per_hour=p.basal_ke)
+        n = len(curve)
+        stack = np.zeros(n + max(anchor, 0))
+        t = anchor - interval
+        while t > -n:
+            seg = curve[max(-t, 0):]
+            stack[max(t, 0):max(t, 0) + len(seg)] += seg
+            t -= interval
+        self._pending_events.append((0, 'basal', {
+            'curve': stack, 'logged': stack.copy(), 'label': f'Basal stack {p.basal_type}'}))
+
     def _plan_day(self):
         """Plan a day's schedule."""
         day = self.state.day_number
@@ -1586,6 +1600,7 @@ class T1DMSimulator:
             anchor = (sleep_idx - int(30 / DT_MINUTES) if p.basal_bedtime
                       else wake_idx + int(30 / DT_MINUTES))
             s.next_basal_due_idx = anchor
+            self._queue_basal_stack(anchor, basal_interval_steps, per_dose_factor)
 
         while p.modality == "mdi" and s.next_basal_due_idx < day_end_idx:
             jitter_steps = int(self.rng.normal(0, p.basal_jitter_min) / DT_MINUTES)
