@@ -1,0 +1,96 @@
+% Architecture diagram. Build: pdflatex architecture.tex; pdflatex "\def\dark{}\input{architecture}".
+\documentclass[tikz,border=12pt]{standalone}
+\usepackage{amsmath,amssymb}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+
+\ifdefined\dark
+  \definecolor{bg}{HTML}{0D1017}\definecolor{fg}{HTML}{FFFFFF}\definecolor{muted}{HTML}{FFFFFF}
+  \definecolor{cSeed}{HTML}{22252D}\definecolor{cPatient}{HTML}{22223A}\definecolor{cPlan}{HTML}{1C1E25}
+  \definecolor{cCarb}{HTML}{332A22}\definecolor{cIns}{HTML}{1F3338}\definecolor{cRes}{HTML}{34362A}
+  \definecolor{cEgp}{HTML}{2A2333}\definecolor{cCore}{HTML}{262A32}\definecolor{cBg}{HTML}{2E2128}
+  \definecolor{cAid}{HTML}{1F3338}
+\else
+  \definecolor{bg}{HTML}{FFFFFF}\definecolor{fg}{HTML}{222222}\definecolor{muted}{HTML}{666666}
+  \definecolor{cSeed}{HTML}{F0F0F0}\definecolor{cPatient}{HTML}{F0F0FC}\definecolor{cPlan}{HTML}{F4F4F4}
+  \definecolor{cCarb}{HTML}{FFF0E0}\definecolor{cIns}{HTML}{E0F4FC}\definecolor{cRes}{HTML}{FFFCD4}
+  \definecolor{cEgp}{HTML}{F0E0F0}\definecolor{cCore}{HTML}{E8E8E8}\definecolor{cBg}{HTML}{FFE8EA}
+  \definecolor{cAid}{HTML}{E0F4FC}
+\fi
+
+\begin{document}
+\begin{tikzpicture}[
+  font=\large, text=fg, draw=fg, line width=0.9pt,
+  box/.style={draw=fg, rectangle, align=center, inner sep=7pt, minimum height=1.1cm},
+  arr/.style={-{Stealth[length=7pt]}, draw=fg},
+  mod/.style={-{Stealth[length=7pt]}, draw=fg, dashed},
+  fb/.style={-{Stealth[length=7pt]}, draw=fg, dotted, line width=1pt},
+  badge/.style={fill=bg, inner sep=1pt, font=\Large},
+  lab/.style={fill=bg, inner sep=2pt, font=\normalsize},
+]
+\pagecolor{bg}
+
+\node[box, fill=cSeed, minimum width=3cm] (seed) at (0,0) {\textbf{Seed}};
+\node[box, fill=cPatient, minimum width=11.5cm] (patient) at (0,-2) {\textbf{Virtual patient}\\[1pt]
+  skills $s_{1..4}$ $\cdot$ UVA/Padova parameters $\cdot$ ICR $\cdot$ CF $\cdot$ modality};
+\node[box, fill=cPlan, minimum width=6.5cm] (plan) at (0,-4.4) {\textbf{Day planner}\\[1pt]
+  \normalsize meals $\cdot$ boluses $\cdot$ corrections $\cdot$ rescues};
+
+\node[box, fill=cCarb, minimum width=5.2cm] (carb) at (-4.6,-7) {\textbf{Carbohydrate}\\[1pt]
+  \normalsize grams $\cdot$ glycaemic index};
+\node[box, fill=cIns, minimum width=5.2cm] (ins) at (2.6,-7) {\textbf{Insulin}\\[1pt]
+  \normalsize bolus $\cdot$ pump basal $\cdot$ MDI basal};
+
+\node[box, fill=cCarb, minimum width=5.2cm] (gut) at (-4.6,-9.3) {\textbf{Gut}\\[1pt]
+  \normalsize stomach $\to$ intestine, 5\,g/min};
+\node[box, fill=cIns, minimum width=5.2cm] (ikin) at (2.6,-9.3) {\textbf{Insulin kinetics}\\[1pt]
+  \normalsize s.c.\ depot $\to$ plasma $\to$ action};
+
+\node[box, fill=cRes, minimum width=5.2cm] (res) at (-1.4,-12) {\textbf{Resistance} $R$\\[1pt]
+  \normalsize diurnal $\cdot$ stress $\cdot$ illness\\ \normalsize meals $\cdot$ glucotoxicity};
+\node[box, fill=cEgp, minimum width=4.6cm] (egp) at (6.4,-12) {\textbf{Liver output}\\[1pt]
+  \normalsize dawn $\cdot$ night dip\\ \normalsize meal rebound $\cdot$ alcohol};
+
+\node[box, fill=cCore, minimum width=13.5cm, line width=1.6pt] (glu) at (0.3,-15) {\textbf{Glucose}\\[2pt]
+  $\dot G_p = \mathrm{EGP} + R_a - U_{ii} - k_1 G_p + k_2 G_t$,\quad
+  $U_{id} = \dfrac{(V_{m0} + V_{mx} X / R)\,G_t}{K_{m0} + G_t}$};
+\node[box, fill=cCore, minimum width=6.5cm] (isf) at (0.3,-17.5) {\textbf{Interstitial glucose} $G_{sc}$\\[1pt]
+  \normalsize lag $1/k_{sc}$};
+
+\begin{scope}[on background layer]
+  \node[draw=muted, rounded corners=6pt, line width=1.2pt, inner sep=10pt,
+        fit=(gut)(ikin)(res)(egp)(glu)(isf)] (core) {};
+\end{scope}
+\node[rotate=90, font=\Large\bfseries, text=muted, fill=bg, inner sep=3pt]
+  at ($(core.south west)!0.3!(core.north west)$) {UVA/PADOVA CORE};
+
+\node[box, fill=cBg, minimum width=5.2cm] (bgn) at (-4.2,-20.5) {\textbf{Blood glucose}\\[1pt] \normalsize $G_p / V_g$};
+\node[box, fill=cBg, minimum width=5.2cm] (cgm) at (4.6,-20.5) {\textbf{CGM sensor}\\[1pt] \normalsize AR(1) noise};
+\node[box, fill=cPlan, minimum width=8cm] (out) at (0.2,-23) {\textbf{Labelled 5-min stream}};
+\node[box, fill=cAid, minimum width=3.4cm] (aid) at (11.4,-7) {\textbf{AID}\\[1pt] \normalsize controller};
+
+\draw[arr] (seed) -- (patient);
+\draw[arr] (patient) -- node[lab]{skills} (plan);
+\draw[draw=fg] (plan.south) -- ++(0,-0.6) coordinate (split);
+\draw[arr] (split) -| node[lab, pos=0.25]{events} (carb.north);
+\draw[arr] (split) -| (ins.north);
+\draw[arr] (carb) -- (gut);
+\draw[arr] (ins) -- (ikin);
+\draw[arr] (aid) -- node[lab]{rate $\cdot$ autobolus} (ins);
+
+\draw[arr] (gut.south) -- node[badge, pos=0.82]{$\oplus$} node[lab, pos=0.2, left=2pt]{$R_a$} (gut.south |- glu.north);
+\draw[arr] (ikin.south) -- node[badge, pos=0.9]{$\ominus$} node[lab, pos=0.3, right=2pt]{$X$, uptake} (ikin.south |- glu.north);
+\draw[mod] (ikin.east) -| node[lab, pos=0.75, right=2pt]{suppresses} (egp.north);
+\draw[mod] (res.south) -- node[badge, pos=0.6]{$\div$} node[lab, pos=0.25, right=2pt]{$V_{mx}$, $k_{p3}$} (res.south |- glu.north);
+\draw[arr] (egp.south) -- node[badge, pos=0.6]{$\oplus$} node[lab, pos=0.25, right=2pt]{$k_{p1}$} (egp.south |- glu.north);
+\draw[arr] (glu) -- (isf);
+
+\draw[arr] (glu.south -| bgn.north) -- (bgn.north);
+\draw[arr] (isf.south) |- ++(0,-0.7) -| node[lab, pos=0.25]{noise} (cgm.north);
+\draw[arr] (bgn.south) |- ($(out.west)+(0,0)$);
+\draw[arr] (cgm.south) |- (out.east);
+
+\draw[fb] (cgm.east) -| ++(2.8,0) |- node[lab, pos=0.25, rotate=90]{corrections $\cdot$ alerts} (plan.east);
+\draw[fb] (cgm.east) ++(0,-0.25) -| (aid.south);
+\draw[fb] (bgn.west) -| ++(-1.5,0) |- node[lab, pos=0.25, rotate=90]{glucotoxicity} (res.west);
+\end{tikzpicture}
+\end{document}

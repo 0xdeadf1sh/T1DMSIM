@@ -57,7 +57,7 @@ This one supplies the *person*. Most real-world blood sugar variance comes from 
   <img alt="Architecture Diagram" src="screenshots/architecture.png">
 </picture>
 
-A seed fixes the virtual patient. A day planner turns that patient's latent skills into events; each event feeds the UVA/Padova model and, as the patient logged it, a factor curve. Solid arrows carry glucose or insulin and are badged by their effect on BG (⊕ raises, ⊖ lowers, ÷ divides the insulin term); the dashed arrow is multiplicative modulation; the dotted arrows are the two feedback loops -- the patient doses against the sensor rather than the true BG, and sustained hyperglycemia raises insulin resistance.
+A seed fixes the virtual patient. A day planner turns that patient's latent skills into events; each event feeds the UVA/Padova model and, as the patient logged it, a factor curve. Solid arrows carry glucose or insulin and are badged by their effect on BG (⊕ raises, ⊖ lowers, ÷ divides the insulin terms); dashed arrows modulate a parameter; the dotted arrows are the three feedback loops -- the patient corrects and answers alerts from the sensor rather than the true BG, an AID controller sets the pump rate from the sensor, and sustained hyperglycemia raises insulin resistance.
 
 
 ## Blood Sugar Computation
