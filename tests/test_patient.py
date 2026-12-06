@@ -14,10 +14,10 @@ import os
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from simulator import (
-    generate_patient, SKILL_MIN, SKILL_MAX, HGO_BASE_GRAMS_PER_HOUR,
-    BASAL_DOSE_SIGMA,
+    generate_patient, SKILL_MIN, SKILL_MAX,
     BOLUS_VARIANTS, BASAL_VARIANTS, BASAL_DOSE_INTERVAL_HOURS,
 )
+import padova  # noqa: E402
 
 
 def make_patient(seed: int = 0):
@@ -63,39 +63,30 @@ class TestPhysiologicalParameters:
             p = make_patient(seed)
             assert p.correction_factor > 0
 
-    def test_is_base_positive(self):
-        for seed in range(30):
+    def test_padova_patient_is_admissible_and_at_steady_state(self):
+        """Each patient carries a Padova parameter set inside the widened adult range,
+        whose x0 is a fixed point under its steady basal."""
+        pop = padova.load_population()
+        lo = np.array(pop["lo"]) / padova.SAMPLE_RANGE_WIDEN
+        hi = np.array(pop["hi"]) * padova.SAMPLE_RANGE_WIDEN
+        for seed in range(20):
             p = make_patient(seed)
-            assert p.is_base > 0
+            v = np.array([p.padova[k] for k in pop["names"]])
+            assert np.all(v >= lo) and np.all(v <= hi), f"seed={seed}: outside the range"
+            assert p.body_weight_kg == p.padova["BW"]
+            eng = padova.Padova(p.padova, p.padova_x0)
+            eng.step(0.0, 0.0, eng.basal_u_per_min, minutes=600)
+            assert abs(eng.bg - p.padova["Gb"]) < 1e-6, f"seed={seed}: not at steady state"
 
-    def test_basal_dose_tied_to_hgo_icr(self):
-        """Basal dose should be near ideal = HGO * 24 * weight_factor * IS_base / ICR.
-
-        The ideal dose balances 24h of HGO at the patient's own insulin
-        sensitivity (glucose_out = insulin * ICR / IS at steady state) AND the
-        patient's body weight (HGO scales with liver mass). Patients should be
-        within a few sigma of that ideal.
-        """
-        for seed in range(50):
+    def test_therapy_settings_scatter_around_the_derived_ones(self):
+        ratios = []
+        for seed in range(40):
             p = make_patient(seed)
-            weight_factor = p.body_weight_kg / 75.0
-            ideal = (HGO_BASE_GRAMS_PER_HOUR * 24.0) * weight_factor * p.is_base / p.icr
-            tolerance = BASAL_DOSE_SIGMA * 5.0
-            assert abs(p.basal_dose - ideal) < tolerance, (
-                f"seed={seed}: basal_dose={p.basal_dose:.1f} too far from "
-                f"ideal={ideal:.1f} (tolerance={tolerance:.1f})")
-
-    def test_basal_dose_clamped(self):
-        """Basal dose is always within clinically plausible range [5, 80] U.
-
-        Upper bound raised from 40 → 80 to accommodate heavy insulin-resistant
-        patients (e.g., 110 kg with IR=1.8) whose ideal_basal legitimately
-        exceeds 40 U/day. Real T1D pump users occasionally exceed this too.
-        """
-        for seed in range(100):
-            p = make_patient(seed)
-            assert 5.0 <= p.basal_dose <= 80.0, (
-                f"seed={seed}: basal_dose={p.basal_dose:.1f} outside [5, 80]")
+            _, icr, cf = padova.therapy(p.padova, p.padova_x0)
+            ratios.append((p.icr / icr, p.correction_factor / cf))
+        log_r = np.log(np.array(ratios))
+        assert np.all(np.abs(np.median(log_r, axis=0)) < 0.15)
+        assert np.all(log_r.std(axis=0) > 0.1)
 
     def test_basal_duration_matches_assigned_analogue(self):
         """Each patient is assigned one long-acting basal analogue; its PK

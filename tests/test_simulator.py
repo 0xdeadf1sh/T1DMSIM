@@ -21,9 +21,9 @@ from simulator import (
     gamma_curve, gi_gamma_params, RESCUE_CARB_GI, PUBLIC_HOLIDAYS_PER_YEAR_MIN,
     PUBLIC_HOLIDAYS_PER_YEAR_MAX, SIMULATION_START_DAY_OF_WEEK,
     bolus_pk_for_dose, BOLUS_DIA_BASE_HOURS, BOLUS_DIA_MIN_HOURS, BOLUS_DIA_MAX_HOURS,
-    GLYCOGEN_CAPACITY_GRAMS, DT_MINUTES,
+    DT_MINUTES,
     HYPO_FOLLOWUP_SKILL_THRESHOLD,
-    SEVERE_HYPO_THRESHOLD, ActiveCurve, STEPS_PER_DAY, BG_SCALE_FACTOR,
+    SEVERE_HYPO_THRESHOLD, ActiveCurve, STEPS_PER_DAY, RESCUE_BELIEVED_RISE_PER_G,
     HYPO_RESCUE_MIN_GRAMS, HYPO_RESCUE_TARGET_MARGIN, HYPO_RESCUE_DEFICIT_GAIN,
     HYPO_RESCUE_PANIC_GAIN,
 )
@@ -233,49 +233,6 @@ class TestBolusPKForDose:
         assert abs(duration_min / 60.0 - BOLUS_DIA_BASE_HOURS) < 1e-6
 
 
-class TestGlycogenReservoir:
-    """The hepatic glycogen reservoir is a finite store. It must stay in
-    [0, GLYCOGEN_CAPACITY_GRAMS] at every step under any simulation trace."""
-
-    def test_glycogen_within_bounds_over_long_run(self):
-        """Glycogen never goes negative or exceeds capacity across 72h."""
-        for seed in [0, 3, 7, 11, 19]:
-            sim = T1DMSimulator(seed=seed)
-            for _ in range(72 * 60 // DT_MINUTES):
-                sim.generate()
-                g = sim.state.glycogen_grams
-                assert 0.0 <= g <= GLYCOGEN_CAPACITY_GRAMS, (
-                    f"seed={seed}: glycogen={g} out of [0, {GLYCOGEN_CAPACITY_GRAMS}]")
-
-    def test_glycogen_drains_without_carbs(self):
-        """With no incoming carbs, sustained HGO must drain the reservoir."""
-        sim = T1DMSimulator(seed=0)
-        sim._pending_events = []
-        sim.state.active_curves = []
-        sim.state.is_sick = False
-        initial = sim.state.glycogen_grams
-        # Run 24h with no injected carbs/insulin — HGO drains glycogen.
-        for _ in range(24 * 60 // DT_MINUTES):
-            sim.generate()
-        assert sim.state.glycogen_grams < initial, (
-            f"glycogen rose from {initial} to {sim.state.glycogen_grams} with no carbs")
-
-    def test_glycogen_refills_from_large_carb_load(self):
-        """A large injected carb absorption refills a depleted reservoir."""
-        sim = T1DMSimulator(seed=0)
-        sim._pending_events = []
-        sim.state.active_curves = []
-        sim.state.is_sick = False
-        sim.state.glycogen_grams = 5.0  # near-empty
-        # 200g over 5h (well above any meal threshold)
-        big_meal = gamma_curve(200.0, k=3.0, theta=20.0, duration_minutes=300.0)
-        sim.inject_curve(big_meal, sim.state.current_idx, 'carb', 'big')
-        for _ in range(5 * 60 // DT_MINUTES):
-            sim.generate()
-        assert sim.state.glycogen_grams > 5.0, (
-            f"glycogen did not refill from 200g carbs: {sim.state.glycogen_grams}")
-
-
 class TestRuleOfFifteenRecheck:
     """Carbs-on-board gating of repeat rescues — the recheck half of rule-of-15.
 
@@ -301,8 +258,7 @@ class TestRuleOfFifteenRecheck:
         """A competent patient with enough glucose already absorbing does not re-dose."""
         sim, idx = self._low_patient(competence=0.95)
         sim._rescue_totals[:] = 0.0
-        # 20 g still to absorb: at BG_SCALE_FACTOR that is far more than the
-        # ~30 mg/dL needed to clear the threshold from 50.
+        # 20 g still to absorb is believed worth far more than the ~30 mg/dL needed from 50.
         sim._rescue_totals[idx:idx + 12] = 20.0 / 12.0
         sim._check_and_correct(idx)
         assert sim.state.last_hypo_correction_idx == -9999, (
@@ -492,15 +448,16 @@ class TestRescueAmount:
         assert g >= HYPO_RESCUE_MIN_GRAMS - 1e-6, f"rescue {g:.2f} g under the minimum"
 
     def test_rescue_closes_the_deficit(self):
-        """Grams times BG_SCALE_FACTOR, over the gain, equal the gap to threshold plus margin."""
+        """Grams times the believed rise per gram, over the gain, equal the deficit."""
         for bg in (10.0, 30.0, 45.0):
             sim = T1DMSimulator(seed=4)
             p = sim.patient
             g = self._force_correction_and_get_grams(sim, bg)
             gain = HYPO_RESCUE_DEFICIT_GAIN + p.panic_factor * HYPO_RESCUE_PANIC_GAIN
             deficit = p.hypo_threshold + HYPO_RESCUE_TARGET_MARGIN - bg
-            assert abs(g * BG_SCALE_FACTOR / gain - deficit) < 1e-6 or g == HYPO_RESCUE_MIN_GRAMS, (
-                f"BG {bg}: {g:.2f} g lifts {g * BG_SCALE_FACTOR / gain:.1f}, deficit {deficit:.1f}")
+            rise = RESCUE_BELIEVED_RISE_PER_G
+            assert abs(g * rise / gain - deficit) < 1e-6 or g == HYPO_RESCUE_MIN_GRAMS, (
+                f"BG {bg}: {g:.2f} g lifts {g * rise / gain:.1f}, deficit {deficit:.1f}")
 
     def test_rescue_grams_grow_with_deficit(self):
         """A deeper low gets more carbs."""

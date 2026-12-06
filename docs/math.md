@@ -1,26 +1,21 @@
 # Mathematical Formulation
 
-Reference for the T1DM simulator's model: curve generation, the BG delta pipeline, and the behavioral layers that perturb it.
+Reference for the T1DM simulator's model: curve generation, the UVA/Padova physiology, and the behavioral layers that drive and modulate it.
 
 
 ## Per-Step Pipeline
 
 ```mermaid
 flowchart TD
-    CARB["carb curves<br/>meals · hypo corrections · follow-up snacks"] --> GIN["glucose_in = carb + HGO"]
-    CARB -.->|"guessed grams and GI"| LOG["logged carb curve<br/>exported as total_carb; drives nothing"]
-    HGO["HGO<br/>Hill insulin suppression × glycogen gate × alcohol<br/>+ dawn/night term + delayed-meal rebound"] --> GIN
-    INS["insulin curves<br/>basal · bolus · corrections<br/>× injection-site quality"] --> GOUT["glucose_out = insulin × ICR / IS"]
-    INS -.->|"intended dose"| INSLOG["logged insulin curve<br/>exported as total_insulin; drives nothing"]
-    IS["IS(t)<br/>diurnal × daily drift × illness × stress<br/>× glucotoxicity × postprandial IR × fast noise"] --> GOUT
-    GIN --> DELTA["delta_BG = BG_SCALE_FACTOR × (glucose_in − glucose_out)<br/>+ Sg × (E(t) − BG), the OU equilibrium pull"]
-    GOUT --> DELTA
-    DELTA --> GUARD["guardrails<br/>renal clearance · counter-regulatory · glucagon dump"]
-    GUARD --> BOUND["soft headroom cap → hard clamp → BG(t+1)"]
-    BOUND --> CGM["CGM model<br/>interstitial lag → AR(1) noise → BG_observed"]
+    EV["events<br/>meals · rescues · snacks · boluses · basal<br/>× injection-site quality"] --> IN["Padova inputs<br/>grams queued at 5 g/min · SC insulin · MDI basal as plasma insulin"]
+    EV -.->|"guessed grams and GI, intended dose"| LOG["logged curves<br/>exported as total_carb / total_insulin; drive nothing"]
+    IS["IS(t)<br/>diurnal × daily drift × illness × stress<br/>× glucotoxicity × postprandial IR"] --> MOD
+    MOD["parameter modulation<br/>÷ IR on Vmx, kp3 · dawn, night, rebound on kp1<br/>alcohol on EGP · GI and AR(1) on gut and SC rates"] --> PAD
+    IN --> PAD["UVA/Padova ODE<br/>RK4, 5 × 1 min"]
+    PAD --> BG["BG = Gp / Vg<br/>clamped on export"]
+    PAD --> CGM["CGM = Gsc / Vg × AR(1) noise<br/>BG_observed"]
     CGM --> BEH["patient behavior<br/>meals · boluses · hypo/hyper corrections · basal adjust"]
-    BEH -.-> CARB
-    BEH -.-> INS
+    BEH -.-> EV
 ```
 
 
@@ -109,10 +104,12 @@ Diurnal pattern (`phase_shift` and `daily_drift` smooth-step-blend across midnig
     night   = -IS_NIGHT_DIP_AMPLITUDE * exp(-0.5 * ((night_hour - IS_NIGHT_DIP_HOUR) / 2.0)^2)
     diurnal = 1.0 + morning + night
 
-    IS(t)   = IS_base * diurnal * (1 + daily_drift) * illness_factor
+    IS(t)   = diurnal * (1 + daily_drift) * illness_factor
               * stress_envelope
               * glucotox_factor * postprandial_ir
               * (1 + fast_noise)
+
+`IS(t)` is a multiplier on the patient's own Padova insulin action: it divides `Vmx` and `kp3` (see Parameter modulation).
 
 | Term | Sampling | Cadence |
 | --- | --- | --- |
@@ -141,116 +138,107 @@ In T1DM the incretin / GLP-1 axis is blunted and there is no endogenous insulin 
     postprandial_ir = 1 + penalty
 
 
-## BG Delta Computation
+## UVA/Padova Physiology
 
-    glucose_in  = total_carb_true + HGO
-    glucose_out = total_insulin * ICR / IS(t)
-    delta_BG    = BG_SCALE_FACTOR * (glucose_in - glucose_out)
-    delta_BG   += Sg * (E(t) - BG)     # glucose-effectiveness restoring pull (see below)
+BG is the UVA/Padova model (Dalla Man 2007; the 2008 version simglucose implements), in `padova.py`. Thirteen states: stomach `Qsto1`, `Qsto2` and gut `Qgut` (mg); plasma and tissue glucose `Gp`, `Gt` (mg/kg); plasma insulin `Ip`, insulin action `X`, delayed insulin `I1`, `Id`, liver insulin `Il`, subcutaneous insulin `Isc1`, `Isc2` (pmol/kg); interstitial glucose `Gsc` (mg/kg):
 
-Carbs enter as the true absorption curve; the logged curve the patient wrote down (see Logged carbohydrate) never appears here. `IS(t)` divides the insulin side only: insulin-resistant patients (IS > 1) clear less glucose per unit insulin. HGO suppression by insulin is handled separately by the Hill function (see Hepatic Glucose Output). Physiological guardrails, then the clamp:
+    dQsto1 = D - kmax Qsto1
+    dQsto2 = kmax Qsto1 - kgut Qsto2
+    dQgut  = kgut Qsto2 - kabs Qgut
+    Ra     = f kabs Qgut / BW
+    EGP    = max(0, kp1 - kp2 Gp - kp3 Id)
+    E      = ke1 max(0, Gp - ke2)
+    dGp    = EGP + Ra - Fsnc - E - k1 Gp + k2 Gt
+    dGt    = -(Vm0 + Vmx X) Gt / (Km0 + Gt) + k1 Gp - k2 Gt
+    dIp    = -(m2 + m4) Ip + m1 Il + ka1 Isc1 + ka2 Isc2 + Ip_in
+    dX     = -p2u X + p2u (Ip / Vi - Ib)
+    dI1    = -ki (I1 - Ip / Vi)
+    dId    = -ki (Id - I1)
+    dIl    = -(m1 + m30) Il + m2 Ip
+    dIsc1  = u_sc - (ka1 + kd) Isc1
+    dIsc2  = kd Isc1 - ka2 Isc2
+    dGsc   = ksc (Gp - Gsc)
 
-    if BG > RENAL_THRESHOLD:
-        delta_BG -= (BG - RENAL_THRESHOLD) * RENAL_CLEARANCE_RATE
+    kgut = kmin + (kmax - kmin) / 2 * (tanh(a (Qsto - b Dbar)) - tanh(c (Qsto - d Dbar)) + 2)
+    a = 5 / (2 Dbar (1 - b)),   c = 5 / (2 Dbar d),   Qsto = Qsto1 + Qsto2
 
-    if BG < COUNTER_REGULATORY_THRESHOLD:
-        delta_BG += COUNTER_REGULATORY_RATE * (COUNTER_REGULATORY_THRESHOLD - BG) / COUNTER_REGULATORY_THRESHOLD
+`Dbar` is the stomach content when the current eating bout began plus the grams eaten since (mg); `kgut = kmax` while `Dbar = 0`. Grams join a queue swallowed at 5 g/min (`D`, mg/min). A state's derivative is zero once it reaches zero, as in simglucose. RK4 at 1 minute with inputs held over the minute, five minutes per simulator step; a bolus enters in the first minute. `scripts/validate_padova.py` checks the port against simglucose on its 30 patients.
 
-    if BG < SEVERE_HYPO_THRESHOLD:
-        severity = (SEVERE_HYPO_THRESHOLD - BG) / SEVERE_HYPO_THRESHOLD
-        delta_BG += SEVERE_HYPO_GLUCAGON_RATE * severity
+True BG is `Gp / Vg` and the CGM reads `Gsc / Vg`. Exported BG is clamped to `[BG_CLAMP_MIN, BG_CLAMP_MAX]` = [1, 400] mg/dL; the state is not. 1 mg/dL is far below the 40 mg/dL CGM reporting floor and exists to keep the Kovatchev log transform defined. The model has no glucagon counter-regulation.
 
-    BG(t+1) = clamp(BG(t) + delta_BG, BG_CLAMP_MIN, BG_CLAMP_MAX)
+### Inputs
 
-`BG_CLAMP_MIN` is 1 mg/dL. It is not a device floor — a real CGM stops reporting near 40 but the patient keeps falling, and clamping the dynamics at the reporting floor made a descent taper out there. 1 mg/dL is far below survivable, so it never binds physiologically; it exists to keep the Kovatchev log transform defined. The counter-regulatory and glucagon-dump terms plus the soft-bound headroom cap normally arrest a fall well above it.
+Insulin in U/min enters as `x 6000 / BW` pmol/kg/min.
 
-### Glucose effectiveness (Bergman Sg) equilibrium
+| Input | Source |
+| --- | --- |
+| `D` | grams of each carb event at its onset step, queued |
+| `u_sc` | bolus units in the step's first minute; pump basal `amount / DT_MINUTES` per minute |
+| `Ip_in` | MDI long-acting basal: the Bateman curve's per-step amount `/ DT_MINUTES`, times the post-hypo stand-down factor |
 
-`Sg = glucose_effectiveness` is the per-patient Bergman minimal-model glucose effectiveness (a per-step reversion fraction), sampled lognormally around `GE_RATE = 0.015` and clipped to `[GE_RATE_MIN, GE_RATE_MAX] = [0.004, 0.150]` (~2–3× inter-individual spread; the floor prevents a pure integrator). `GE_RATE` is the MEDIAN of that lognormal, not its mean, so the median patient's reversion time constant is `1 / GE_RATE` ≈ 66.7 steps ≈ 333 min. It is longer than the 4 h bolus duration of action at the 5 U reference (`BOLUS_DIA_BASE_HOURS`, scaling as √dose), so the spring passes most of a bolus's sustained effect — raising `GE_RATE` cancels more of it. The pull supplies the within-band mean reversion the renal / counter-regulatory guardrails do not: inside 70–180 net flux is otherwise integrated with an over-long autocorrelation.
+### Parameter modulation
 
-`E(t)` is an Ornstein–Uhlenbeck process. With `rho = exp(-DT_MINUTES / (GE_EQ_TAU_HOURS * 60))`:
+Each step the base parameters are rescaled:
 
-    mu = ge_anchor + ge_dawn_amplitude * ge_diurnal_profile(hour)
-    E  = mu + rho * (E_prev - mu) + sqrt(1 - rho^2) * GE_EQ_SIGMA * ge_sigma_mult * N(0, 1)
-    E  = max(E, GE_EQ_FLOOR)
+    Vmx       = Vmx0 / IR(t)
+    kp1       = a_alc (kp1_0 + (dawn - night_dip + meal_rebound) * 1000 / (60 BW))
+    kp2       = a_alc kp2_0
+    kp3       = a_alc kp3_0 / IR(t)
+    kmax, kmin, kabs = base * g_gi * (1 + ar_carb)
+    ka1, ka2  = base * (1 + ar_insulin)
 
-The `sqrt(1 - rho^2)` factor makes the stationary std equal `GE_EQ_SIGMA * ge_sigma_mult`. `E`'s own timescale, not the strength of the Sg pull, is what keeps the 8h ACF near zero: `E` wanders enough to supply the distributional spread but decorrelates within hours, decoupling spread from the autocorrelation. Sg itself is deliberately weak, because a strong spring high-passes any input slower than its own time constant — insulin included. `GE_EQ_FLOOR = 64` sits above `SEVERE_HYPO_THRESHOLD = 25`, so the pull is always upward in a severe low (it aids, never opposes, the rescue). `ge_diurnal_profile(hour)` is a mean-zero wrapped-Gaussian dawn-phenomenon rhythm peaking at `GE_DAWN_PEAK_HOUR = 8` with width `GE_DAWN_WIDTH_HOURS = 5.5`, mean-subtracted over the 24h day so it adds rhythm without shifting the pooled mean; its per-patient amplitude `ge_dawn_amplitude` scales with the same dawn trait as the HGO surge.
+`IR(t)` is the insulin-resistance factor above; `dawn`, `night_dip` and `meal_rebound` are in g/h; `a_alc` is the alcohol envelope's factor. The GI factor is `g = clip(peak(PADOVA_GI_REF) / peak(gi), PADOVA_GI_FACTOR_CLIP)` with `peak` the mode of the §5 carb gamma; when grams `m` at factor `g_m` arrive with `Q` grams still in the gut, `g_gi <- (Q g_gi + m g_m) / (Q + m)`.
 
-Per-patient heterogeneity, sampled once in `generate_patient`:
+### Patients
 
-    ir            = clip(exp(N(0, IR_LOGNORMAL_SIGMA)), IR_FACTOR_MIN, IR_FACTOR_MAX)
-    ge_anchor     = clip(N(GE_EQ_ANCHOR_MEAN + GE_ANCHOR_IR_COUPLING * (ir - 1), GE_EQ_ANCHOR_SIGMA), 110, 210)
-    ge_sigma_mult = clip(exp(N(0, GE_SIGMA_REL_SIGMA)), GE_SIGMA_MULT_CLIP)
+`padova.derive` builds the basal steady state from 26 free parameters (Dalla Man 2007), with `HEb = 0.6`, `f = 0.9`, `ke1 = 0.0005`, `ke2 = 339`, `Fsnc = 1`:
 
-| Constant | Value | Role |
-| --- | --- | --- |
-| `IR_LOGNORMAL_SIGMA` | 0.26 | lognormal sigma of `ir` |
-| `IR_FACTOR_MIN` / `IR_FACTOR_MAX` | 0.4 / 2.0 | clip on `ir` |
-| `GE_EQ_ANCHOR_MEAN` | 138 | population-mean anchor (mg/dL), before the clip to [110, 210] |
-| `GE_ANCHOR_IR_COUPLING` | 30 | mg/dL per unit `ir - 1` |
-| `GE_EQ_ANCHOR_SIGMA` | 15 | between-patient anchor spread |
-| `GE_SIGMA_REL_SIGMA` | 0.16 | lognormal sigma of `ge_sigma_mult` |
-| `GE_SIGMA_MULT_CLIP` | (0.68, 1.38) | clip on `ge_sigma_mult` |
+    Gpb  = Gb Vg
+    Gtb  = (Fsnc - EGPb + k1 Gpb) / k2
+    Vm0  = (EGPb - Fsnc) (Km0 + Gtb) / Gtb
+    m30  = HEb m1 / (1 - HEb)
+    Isc1 = u2ss / (kd + ka1),   Isc2 = kd Isc1 / ka2
+    Ipb  = (ka1 Isc1 + ka2 Isc2) / (m2 + m4 - m1 m2 / (m1 + m30))
+    Ib   = Ipb / Vi,   Ilb = m2 Ipb / (m1 + m30)
+    kp1  = EGPb + kp2 Gpb + kp3 Ib
 
-The anchor's between-patient spread carries the per-patient mean-glucose heterogeneity, the IR coupling raising it for resistant patients on the high side that `GE_EQ_FLOOR` does not compress. `ge_sigma_mult` makes patients differ in *within*-patient variability rather than sharing one global `GE_EQ_SIGMA`. The same `ir` also seeds `is_base`, `icr`, and `correction_factor`.
+`padova.sample_patient` draws `z ~ N(mu, (1 - lambda) S + lambda diag(S))`, `lambda = 0.5`, over the log of 24 free parameters and the logit of `b` and `d`; `mu` and `S` are the moments of simglucose's 10 adults (`padova_adults.json`), and a draw outside `[min / 1.25, 1.25 max]` of those adults is redrawn.
+
+`padova.therapy` derives the ideal settings: basal `u2ss BW / 6000 * 1440` U/day; ICR `= 50 / B` with `B` the bolus that brings BG back to `Gb` 5 h after 50 g; CF `= Gb - BG` 6 h after 1 U. The patient's own settings:
+
+    icr        = ICR_ideal * exp(N(0, ICR_MISTUNE_LOG_SIGMA))
+    cf         = CF_ideal  * exp(N(0, CF_MISTUNE_LOG_SIGMA))
+    basal_dose = clip(basal_ideal * (1 + N(0, BASAL_DOSE_REL_SIGMA (1.5 - s3)^2.5)),
+                      BASAL_DOSE_MIN_FRAC basal_ideal, BASAL_DOSE_MAX_FRAC basal_ideal)
 
 
 ## CGM Observation Model
 
-The sensor reports a delayed-and-smoothed interstitial value with time-correlated multiplicative noise — never the instantaneous true BG. A first-order interstitial lag (Rebrin/Steil) is applied first, then AR(1) sensor noise multiplicatively. The timescale is **per patient**, `cgm_lag_minutes ~ clip(N(CGM_LAG_MEAN_MINUTES, CGM_LAG_SIGMA_MINUTES), *CGM_LAG_CLIP)` — 8 ± 4 min clipped to [0, 20]. The mean sits below the raw physiological 5–15 min because CGM firmware compensates much of the apparent lag, and the spread covers sensor generations from fully compensated to not at all, so a model trained here is lag-robust rather than tuned to one device:
+The sensor reports Padova's interstitial glucose `IG = Gsc / Vg`, which trails plasma with the patient's own time constant `1 / ksc` (7–20 min), times time-correlated multiplicative noise — never the instantaneous true BG:
 
-    if cgm_lag_minutes > 0:                                  # 0 is inside the clip
-        alpha_lag = 1 - exp(-DT_MINUTES / cgm_lag_minutes)
-        IG       += alpha_lag * (BG_true - IG)
-    else:
-        IG        = BG_true                                  # fully compensated sensor
     ar_cgm      = NOISE_AR1_RHO_SENSOR * ar_cgm + NOISE_AR1_INNOV_SENSOR * N(0, CGM_NOISE_FRACTION)
     BG_observed = clip(IG * (1 + ar_cgm), BG_CLAMP_MIN, BG_CLAMP_MAX)
 
 Multiplying the reading makes the noise std scale with BG, matching real CGM MARD characteristics. `NOISE_AR1_RHO_SENSOR = 0.92` (~42 min half-life, with `NOISE_AR1_INNOV_SENSOR = sqrt(1 - 0.92^2)`) gives smoothly-drifting offsets over 30-60 min windows rather than white-noise spikes. Every consumer of `BG_observed` — corrections, hypo detection, the exported CGM channel — sees this value, not the current step's true BG.
 
 
-## Hepatic Glucose Output
+## Circadian and Delayed Glucose Production
 
-Insulin-suppressed via a Hill function on EMA-smoothed insulin (proxies plasma insulin lag behind subcutaneous absorption, ~12 min half-life at `HGO_INSULIN_SMOOTHING_ALPHA = 0.25`):
+The cortisol dawn surge and the deep-sleep trough are Gaussians in g/h, per-patient amplitudes, added to `kp1` (see Parameter modulation):
 
-    smoothed_ins  = α * insulin_per_step + (1-α) * smoothed_ins_prev
-    suppression   = 1 / (1 + smoothed_ins / HGO_INSULIN_HALF_MAX)
-    HGO_rate      = HGO_SUPPRESSED_FLOOR + (HGO_UNSUPPRESSED - HGO_SUPPRESSED_FLOOR) * suppression
-    HGO_baseline  = max(0, HGO_rate * (1 + N(0, HGO_NOISE_SIGMA)) * (body_weight_kg / BODY_WEIGHT_MEAN_KG) * (DT_MINUTES / 60)
-                            + (dawn_g_per_hr - night_dip_g_per_hr) * (DT_MINUTES / 60)) * glycogen_gate * alcohol_factor
-    meal_rebound  = sum over active meal_hgo_effects of (magnitude * envelope_intensity) * (DT_MINUTES / 60)
-    HGO(t)        = HGO_baseline + meal_rebound
+    dawn      = dawn_hgo_amplitude * exp(-0.5 ((hour - DAWN_HGO_PEAK_HOUR) / DAWN_HGO_SIGMA_HOURS)^2)
+    night_dip = night_hgo_dip_amplitude * exp(-0.5 ((night_hour - NIGHT_HGO_DIP_HOUR) / NIGHT_HGO_DIP_SIGMA_HOURS)^2)
 
-- `HGO_INSULIN_HALF_MAX` is tuned so the anchor basal level (0.0516 U/step, the per-step basal of an ICR-8 patient) yields 4.95 g/hr = `HGO_BASE_GRAMS_PER_HOUR`, the balanced reference rate. `ICR_MEAN` is 8.0, so the population's typical basal per step sits on that anchor. This preserves basal sizing — `ideal_basal = HGO_BASE_GRAMS_PER_HOUR * 24 * (body_weight_kg / BODY_WEIGHT_MEAN_KG) * is_base / ICR` gives near-zero net delta. The weight factor mirrors the per-step HGO scaling; `is_base` keeps the invariant across baseline insulin needs.
-- At zero insulin, HGO climbs toward `HGO_UNSUPPRESSED_GRAMS_PER_HOUR` (DKA-like).
-- `(dawn_g_per_hr - night_dip_g_per_hr)` is a cortisol-driven dawn surge (Gaussian peaking at `DAWN_HGO_PEAK_HOUR`) minus a deep-sleep trough (Gaussian at `NIGHT_HGO_DIP_HOUR`), added in g/hr rather than as a multiplier so the Hill suppression does not cancel it — this produces the dawn phenomenon.
-- `alcohol_factor` (trapezoidal envelope around 1.0) suppresses HGO on top of insulin's suppression; `glycogen_gate` ramps HGO down when the reservoir is depleted.
-- `meal_rebound` is additive, not multiplicative. Helper: `compute_hgo_rate(insulin_per_step) -> g/hr`.
+`meal_rebound` is the sum over active `meal_hgo_effects` of `magnitude * envelope_intensity`.
 
-### Delayed-meal HGO rebound
+### Delayed-meal rebound
 
-Each meal above `DELAYED_HGO_MEAL_THRESHOLD_GRAMS` schedules a positive HGO bump 3.5-5.5h later lasting 2.7-7.0h, shaped by the trapezoidal `envelope_intensity()` with `DELAYED_HGO_RAMP_HOURS` ramps. Models the delayed gluconeogenesis from amino acids and cortisol response that drive nocturnal hyperglycemia after a large dinner:
+Each meal above `DELAYED_HGO_MEAL_THRESHOLD_GRAMS` schedules extra glucose production 3.5-5.5h later lasting 2.7-7.0h, shaped by the trapezoidal `envelope_intensity()` with `DELAYED_HGO_RAMP_HOURS` ramps. Models the delayed gluconeogenesis from amino acids and cortisol response that drive nocturnal hyperglycemia after a large dinner:
 
     excess     = carb_amount - DELAYED_HGO_MEAL_THRESHOLD_GRAMS
     magnitude  = min(DELAYED_HGO_MAX_BUMP, DELAYED_HGO_PER_GRAM * excess)   (g/hr)
     delay      ~ U(DELAYED_HGO_DELAY_HOURS_MIN, DELAYED_HGO_DELAY_HOURS_MAX)
     duration   ~ U(DELAYED_HGO_DURATION_HOURS_MIN, DELAYED_HGO_DURATION_HOURS_MAX)
-
-### Glycogen reservoir
-
-Hepatic glycogen is a finite store gating the glycogenolysis-sourced fraction of HGO, drained and refilled each step. The refill is a "background" channel — not subtracted from BG-bound carbs, since ICR is empirically tuned to net BG response; the only coupling back to BG dynamics is `glycogen_gate` reducing future HGO:
-
-    if glycogen < GLYCOGEN_CAPACITY * GLYCOGEN_LOW_THRESHOLD_FRACTION:
-        availability  = glycogen / (GLYCOGEN_CAPACITY * GLYCOGEN_LOW_THRESHOLD_FRACTION)
-        glycogen_gate = (1 - GLYCOGEN_DRAIN_FRACTION) + GLYCOGEN_DRAIN_FRACTION * availability
-    else:
-        glycogen_gate = 1.0
-
-    glycogen -= HGO(t) * GLYCOGEN_DRAIN_FRACTION        (drain from glycogenolysis)
-    glycogen += total_carb_true * GLYCOGEN_REFILL_FRACTION   (refill from absorbed carbs)
-    glycogen  = clip(glycogen, 0, GLYCOGEN_CAPACITY)
-
 
 ## Correction Behavior
 
@@ -265,11 +253,11 @@ Hypo correction (BG_observed < hypo_threshold):
     rescue_cob        = sum of the not-yet-absorbed correction-carb curve from t onward (g)
     awareness         = COB_AWARENESS_BASE + COB_AWARENESS_SKILL * dosing_competence
     iob               = sum of the not-yet-acted bolus curve from t onward (U)
-    cob_consideration = awareness * (rescue_cob * BG_SCALE_FACTOR
+    cob_consideration = awareness * (rescue_cob * RESCUE_BELIEVED_RISE_PER_G
                                      - HYPO_RESCUE_IOB_WEIGHT * iob * correction_factor)
     projected_bg      = BG_observed + cob_consideration
     deficit           = hypo_threshold + HYPO_RESCUE_TARGET_MARGIN - projected_bg
-    correction_grams  = max(HYPO_RESCUE_MIN_GRAMS, deficit / BG_SCALE_FACTOR
+    correction_grams  = max(HYPO_RESCUE_MIN_GRAMS, deficit / RESCUE_BELIEVED_RISE_PER_G
                             * (HYPO_RESCUE_DEFICIT_GAIN + panic_factor * HYPO_RESCUE_PANIC_GAIN))
 
 The trigger is the per-patient `hypo_threshold`, sampled once in `generate_patient` from that patient's own `skill_avg`: attentive/competent patients act on the drop earlier. The gain is piecewise about `HYPO_THRESHOLD_SKILL_MID = 0.5` because `SKILL_MIN` and `SKILL_MAX` (0.15 / 0.98) are not symmetric around it, so the population spans `HYPO_THRESHOLD_MEDIAN ± HYPO_THRESHOLD_SKILL_SPAN` — 50 to 70 mg/dL, median 60 — with median skill landing on the median threshold. The same value defines "low" everywhere else the patient acts on it. A meal bolus is gated on the patient glancing at the CGM first — probability `BOLUS_BG_CHECK_BASE_PROB + 0.05 * attentiveness`, so 0.95 to 0.999 and not a certainty — and on that glance the bolus is skipped below the threshold and scaled by `BOLUS_REDUCE_FACTOR_BASE + 0.3 * dosing_competence` within `BOLUS_REDUCE_MARGIN` (30 mg/dL) above it.
@@ -314,28 +302,14 @@ The asymmetric thresholds (150 / 115) intentionally bias toward correcting persi
 
 Mechanisms that perturb the deterministic core above, closing the gap between an idealized model and a free-living patient.
 
-### Soft-bound BG headroom cap
-
-Ahead of the hard clamp, each step's `delta_BG` is capped to a fraction of the headroom remaining to the soft bound, so the dynamics asymptote toward the bounds instead of slamming into the clamp:
-
-    projected = BG(t) + delta_BG
-    if projected < BG_SOFT_FLOOR:
-        headroom = max(0, BG(t) - BG_CLAMP_MIN)
-        delta_BG = max(delta_BG, -SOFT_APPROACH_FRACTION * headroom)
-    if projected > BG_SOFT_CEILING:
-        headroom = max(0, BG_CLAMP_MAX - BG(t))
-        delta_BG = min(delta_BG,  SOFT_APPROACH_FRACTION * headroom)
-
-The hard clamp still runs as a backstop after this cap. `BG_SOFT_FLOOR` is 0 mg/dL and `BG_SOFT_CEILING` 500, both outside the hard `[BG_CLAMP_MIN, BG_CLAMP_MAX] = [1, 400]` bounds, so the cap engages only for a step that would overshoot the clamp outright: the ceiling cap needs a single step past 500 and the floor cap one past 0. Everywhere inside the bounds the raw delta passes through undamped.
-
 ### Per-step absorption noise
 
-An AR(1) multiplicative term on the per-step contributions read from the accumulation arrays, modelling moment-to-moment absorption variation the smooth gamma curves cannot capture. Active only when the underlying curve is non-zero, and both sigmas are currently 0, so the term is identically 0:
+AR(1) multiplicative terms on Padova's gut rates and subcutaneous absorption rates (see Parameter modulation). Both sigmas are currently 0, so the terms are identically 0:
 
-    total_carb_true *= max(0, 1 + ar_carb)      if total_carb_true > 0    ar_carb ~ AR(1) of N(0, CARB_ABSORPTION_NOISE_SIGMA)
-    total_insulin   *= max(0, 1 + ar_insulin)   if total_insulin > 0      ar_insulin ~ AR(1) of N(0, INSULIN_ABSORPTION_NOISE_SIGMA)
+    ar_carb    ~ AR(1) of N(0, CARB_ABSORPTION_NOISE_SIGMA)      scales kmax, kmin, kabs
+    ar_insulin ~ AR(1) of N(0, INSULIN_ABSORPTION_NOISE_SIGMA)   scales ka1, ka2
 
-The logged carb curve is read straight from its accumulator; absorption noise is physiology, not a property of the record.
+Absorption noise is physiology, not a property of the record: the logged curves never see it.
 
 ### Stress IS envelope
 
@@ -345,9 +319,9 @@ Stress events transiently raise IS (more resistant), with per-day probability `S
     duration           ~ U(STRESS_DURATION_HOURS_MIN, STRESS_DURATION_HOURS_MAX)
     stress_envelope(t) = 1 + (is_factor - 1) * envelope_intensity(t; start, end, STRESS_IS_RAMP_HOURS)
 
-### Alcohol HGO suppression envelope
+### Alcohol suppression envelope
 
-Drinking suppresses HGO multiplicatively, with an onset delay, plateau, and ramp-down. This multiplies the Hill-derived HGO baseline, separately from insulin suppression, and accounts for the nocturnal-hypo pattern after evening drinking:
+Drinking suppresses endogenous glucose production multiplicatively (`a_alc` on `kp1`, `kp2`, `kp3`), with an onset delay, plateau, and ramp-down, and accounts for the nocturnal-hypo pattern after evening drinking:
 
     hgo_reduction ~ U(ALCOHOL_HGO_REDUCTION_MIN, ALCOHOL_HGO_REDUCTION_MAX)
     duration      ~ U(ALCOHOL_DURATION_HOURS_MIN, ALCOHOL_DURATION_HOURS_MAX)
@@ -379,7 +353,7 @@ With per-day probability `RARE_EVENT_PROBABILITY`, three of the four skills — 
 
 `cache_simulator.py` cuts every cached row at a boundary and continues it once per arm. The contract — geometry, arm order, dose distributions, array names — is `../T1DMCOMMON/SPEC/cache.md`. What follows is the mechanism inside the simulator.
 
-Setting `T1DMSimulator.behaviour_enabled = False` suppresses exactly three things in `generate()`: planning the day's events, activating pending ones, and `_check_and_correct`. Everything else runs unchanged — `_plan_day`, every curve already injected, HGO, the Sg pull toward `E(t)`, the guardrails, the CGM lag and its noise. The day still rolls over, so `_today_wake_idx` and `_today_sleep_idx` shift by `STEPS_PER_DAY` instead of being re-drawn.
+Setting `T1DMSimulator.behaviour_enabled = False` suppresses exactly three things in `generate()`: planning the day's events, activating pending ones, and `_check_and_correct`. Everything else runs unchanged — `_plan_day`, every curve and Padova input already injected, the pump's programmed basal, the Padova state and its parameter modulation, and the CGM noise. The day still rolls over, so `_today_wake_idx` and `_today_sleep_idx` shift by `STEPS_PER_DAY` instead of being re-drawn.
 
 Each arm is a `copy.deepcopy` of the simulator taken at the boundary, so all four start from one RNG state. No physiologic draw is conditioned on blood glucose, so the arms stay in lockstep and differ only by the curve injected at tail step 0:
 
@@ -399,6 +373,6 @@ All curve values are in "amount per step" units:
 | --- | --- | --- |
 | Carb curves (true, and logged) | grams per step | sum of curve = total grams |
 | Insulin curves | units per step | sum of curve = total units |
-| HGO | grams per step | rate g/hr converted via `DT_MINUTES / 60` |
+| `hgo`, `glucose_in`, `glucose_out` | grams per step | Padova EGP, EGP + Ra and uptake in mg/kg/min, times `BW * DT_MINUTES / 1000` |
 
 Both `gamma_curve` and `basal_curve` normalize so that `sum(values) = total_amount`; `gamma_curve` reaches that per-step meaning by integrating the gamma across each step (see Carbohydrate Absorption Curves). There is no `flat_curve` — `basal_curve` (Bateman PK, smooth onset/peak/decline) replaced it. Never pass a rate where `total_amount` is expected.

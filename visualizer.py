@@ -106,10 +106,10 @@ CURVES = [
     {'key': 'total_insulin','name': 'Insulin (logged)', 'color': COLOR_INSULIN, 'unit': 'U/step','y_min': 0,   'y_max': 2,   'toggle_key': pygame.K_3, 'shadow': 'total_insulin_true'},
     {'key': 'basal_insulin','name': 'Basal (logged)',    'color': (120, 235, 255), 'unit': 'U/step','y_min': 0, 'y_max': 0.5, 'toggle_key': pygame.K_4, 'shadow': 'basal_insulin_true'},
     {'key': 'bolus_insulin','name': 'Bolus (logged)',    'color': (60, 180, 255),  'unit': 'U/step','y_min': 0, 'y_max': 2,   'toggle_key': pygame.K_5, 'shadow': 'bolus_insulin_true'},
-    {'key': 'insulin_resistance','name': 'Insulin Resistance','color': COLOR_IS,'unit': '×',  'y_min': 0,   'y_max': 3,   'toggle_key': pygame.K_6},
-    {'key': 'bg_delta',    'name': 'BG Delta',          'color': COLOR_DELTA,   'unit': 'mg/dL', 'y_min': -30, 'y_max': 45,  'toggle_key': pygame.K_7},
-    {'key': 'hgo',          'name': 'Hepatic Output',   'color': (230, 240, 70), 'unit': 'g/step', 'y_min': 0, 'y_max': 1.5, 'toggle_key': pygame.K_8},
-    {'key': 'glucose_in', 'name': 'Glucose In',         'color': (255, 90, 90), 'unit': 'g/step', 'y_min': -10, 'y_max': 20, 'toggle_key': pygame.K_9},
+    {'key': 'insulin_resistance','name': 'Insulin Resistance','color': COLOR_IS,'unit': '×',  'y_min': 0,   'y_max': 2,   'toggle_key': pygame.K_6},
+    {'key': 'bg_delta',    'name': 'BG Delta',          'color': COLOR_DELTA,   'unit': 'mg/dL', 'y_min': -15, 'y_max': 20,  'toggle_key': pygame.K_7},
+    {'key': 'hgo',          'name': 'Liver Glucose Output', 'color': (230, 240, 70), 'unit': 'g/step', 'y_min': 0, 'y_max': 2.5, 'toggle_key': pygame.K_8},
+    {'key': 'glucose_in', 'name': 'Glucose In / Out',   'color': (255, 90, 90), 'unit': 'g/step', 'y_min': 0, 'y_max': 5, 'toggle_key': pygame.K_9, 'shadow': 'glucose_out'},
 ]
 
 
@@ -353,16 +353,14 @@ class Visualizer:
         y += line_md + self._s(4)
 
         summary = self.sim.get_patient_summary()
-        param_keys = ['is_base', 'icr', 'correction_factor', 'basal_dose',
-                      'basal_duration', 'cgm_check_interval', 'patience_time',
-                      'basal_miss_prob', 'meal_gi_mean',
+        param_keys = ['modality', 'body_weight', 'padova_gb', 'icr', 'correction_factor',
+                      'basal_dose', 'cgm_check_interval', 'patience_time', 'meal_gi_mean',
                       'panic_factor']
-        param_labels = ['IS Base', 'ICR', 'Correction Factor', 'Basal Dose',
-                        'Basal Duration', 'CGM Check Interval', 'Patience Time',
-                        'Basal Miss Prob', 'Meal GI Mean',
+        param_labels = ['Therapy', 'Body Weight', 'Padova Gb', 'ICR', 'Correction Factor',
+                        'Basal Dose', 'CGM Check Interval', 'Patience Time', 'Meal GI Mean',
                         'Panic Factor']
 
-        param_col_x = x + self._s(150)
+        param_col_x = x + self._s(180)
         for label, key in zip(param_labels, param_keys):
             draw_text(self.buffer, self.font_sm, f"{label}:", x, y, TEXT_DIM)
             draw_text(self.buffer, self.font_sm, summary[key], param_col_x, y, TEXT_COLOR)

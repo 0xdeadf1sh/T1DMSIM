@@ -1,6 +1,6 @@
 # T1DM Patient Behavior Simulator
 
-A seed-driven simulator for generating synthetic Type 1 Diabetes blood glucose data. Unlike traditional glucose-insulin simulators (e.g., UVA/Padova), it models patient *behavior* as the primary driver of blood sugar outcomes: factor curves -- carbohydrate intake, insulin action, insulin sensitivity -- are generated, and blood sugar emerges from their interactions.
+A seed-driven simulator for generating synthetic Type 1 Diabetes blood glucose data. It models patient *behavior* — what a patient eats, when and how they dose, how they correct — and runs that behaviour through the UVA/Padova glucose-insulin model, so blood sugar emerges from a person acting on a physiological patient.
 
 Designed by a T1DM patient, informed by lived experience.
 
@@ -22,7 +22,7 @@ Designed by a T1DM patient, informed by lived experience.
 - [Installation and Usage](#installation-and-usage)
 - [Visualizer Controls](#visualizer-controls)
 - [Comparison Against Real-World Datasets](#comparison-against-real-world-datasets)
-- [Comparison Against the UVA/Padova Simulator](#comparison-against-the-uvapadova-simulator)
+- [UVA/Padova Engine](#uvapadova-engine)
 - [Testing](#testing)
 - [References](#references)
 - [Related Projects](#related-projects)
@@ -31,9 +31,9 @@ Designed by a T1DM patient, informed by lived experience.
 
 ## Motivation
 
-Most T1DM simulators model physiology: glucose kinetics, insulin pharmacokinetics, compartmental models. They produce accurate BG traces but need dozens of physiological parameters that are hard to measure and vary between patients.
+Physiological T1DM simulators such as UVA/Padova model glucose kinetics and insulin pharmacokinetics well, but the patient in them is scripted: meals, boluses and corrections are inputs someone writes.
 
-This one models the *person*, not the pancreas. Most real-world blood sugar variance comes from behavioral decisions -- what the patient eats, when they bolus, how they correct -- not from subtle physiological differences. Generating diverse behavioral patterns and computing BG as a consequence yields training data whose target is what patients *do*, with blood sugar as the outcome: a near-unlimited stream of synthetic factor curves for pretraining personalized blood sugar prediction models, with real patient data reserved for fine-tuning.
+This one supplies the *person*. Most real-world blood sugar variance comes from behavioral decisions -- what the patient eats, when they bolus, how they correct. Generating diverse behavioral patterns, tuned to real T1D populations, and running them through UVA/Padova physiology yields a near-unlimited stream of synthetic records for pretraining personalized blood sugar prediction models, with real patient data reserved for fine-tuning.
 
 
 ## Design Principles
@@ -42,9 +42,9 @@ This one models the *person*, not the pancreas. Most real-world blood sugar vari
 
 2. **Behavior is driven by a latent skill profile.** Four correlated skill dimensions decide what a patient eats, when, how accurately they dose, and how quickly they correct.
 
-3. **The liver is an insulin-suppressed feeding session.** Hepatic glucose output (HGO) is a steady stream of "food" entering the bloodstream, throttled down by a Hill function of EMA-smoothed plasma insulin. A finite hepatic glycogen reservoir gates the glycogenolysis fraction, and large meals schedule a delayed HGO rebound 3.5-5.5h later — the mechanism behind nocturnal hyperglycemia after a big dinner. Basal insulin exists to counteract baseline HGO.
+3. **The physiology is UVA/Padova.** Each patient is a UVA/Padova parameter set drawn from a population fitted to the simglucose adults. Time of day, illness, stress, alcohol and sustained highs modulate its parameters, so the same patient responds differently at 7 AM and at 2 AM.
 
-4. **The patient's log is not the truth.** Carbohydrate is exported as the grams and glycaemic index the patient wrote down, insulin as the dose they meant to inject. Blood glucose runs on the true curves, exported separately.
+4. **The patient's log is not the truth.** Carbohydrate is exported as the grams and glycaemic index the patient wrote down, insulin as the dose they meant to inject. Blood glucose runs on what was actually eaten and absorbed, exported separately.
 
 5. **Everything is seed-driven.** A single integer fixes the patient's personality, physiology, daily schedule, meal choices, insulin doses, illness events, and random noise. Same seed, same simulation, always.
 
@@ -57,30 +57,20 @@ This one models the *person*, not the pancreas. Most real-world blood sugar vari
   <img alt="Architecture Diagram" src="screenshots/architecture.png">
 </picture>
 
-A seed fixes the virtual patient. A day planner turns that patient's latent skills into events, each event becomes a factor curve, and the metabolic core combines the curves into a 5-minute blood sugar delta. Solid arrows carry glucose or insulin and are badged by their effect on BG (⊕ raises, ⊖ lowers, ÷ divides the insulin term); the dashed arrow is multiplicative modulation; the dotted arrows are the two feedback loops -- the patient doses against the sensor rather than the true BG, and sustained hyperglycemia raises insulin resistance.
+A seed fixes the virtual patient. A day planner turns that patient's latent skills into events; each event feeds the UVA/Padova model and, as the patient logged it, a factor curve. Solid arrows carry glucose or insulin and are badged by their effect on BG (⊕ raises, ⊖ lowers, ÷ divides the insulin term); the dashed arrow is multiplicative modulation; the dotted arrows are the two feedback loops -- the patient doses against the sensor rather than the true BG, and sustained hyperglycemia raises insulin resistance.
 
 
 ## Blood Sugar Computation
 
-At each 5-minute time step, the BG delta is computed as:
+Blood glucose comes from the UVA/Padova model in [`padova.py`](padova.py): 13 states for stomach and gut, plasma and tissue glucose, plasma and liver insulin, insulin action, subcutaneous insulin and interstitial glucose, integrated by RK4 at 1 minute, five sub-steps per 5-minute step. Each step it receives:
 
-```
-glucose_in  = carbs + hepatic_output
-glucose_out = insulin_units * ICR / insulin_sensitivity
-delta_BG    = alpha * (glucose_in - glucose_out) + S_g * (E(t) - BG)
-```
+- the grams eaten, queued and swallowed at 5 g/min; the glycaemic index scales the gut rates (`kmax`, `kmin`, `kabs`) about GI 60;
+- bolus and pump-basal insulin into the subcutaneous depot;
+- MDI long-acting basal as plasma insulin appearance, the Bateman curve of the patient's analogue.
 
-`alpha` is `BG_SCALE_FACTOR`, the master constant converting abstract units to mg/dL. Insulin sensitivity divides the clearance term: resistant patients (IS > 1) clear less glucose per unit insulin, sensitive patients (IS < 1) clear more. HGO suppression by insulin is handled separately by the Hill function, so IS modulates only peripheral insulin action.
+The day's physiology modulates the parameters. An insulin-resistance multiplier divides insulin action on uptake (`Vmx`) and on production (`kp3`). The dawn surge, the deep-sleep trough and the delayed rebound after a large meal add to endogenous production (`kp1`). Alcohol scales production down, and AR(1) noise scales gut and subcutaneous absorption. The CGM reads interstitial glucose times AR(1) proportional noise.
 
-`S_g * (E(t) - BG)` is glucose effectiveness — the Bergman-minimal-model insulin-independent pull toward a stochastic equilibrium `E(t)`, without which within-band BG would drift as an undamped integrator of net flux.
-
-Three physiological guardrails are then applied to the delta:
-
-- Renal clearance: above `RENAL_THRESHOLD` (250 mg/dL), the kidneys excrete glucose proportionally to the excess.
-- Counter-regulatory response: below `COUNTER_REGULATORY_THRESHOLD` (50 mg/dL), glucagon and cortisol force the liver to dump extra sugar.
-- Severe-hypo glucagon dump: below `SEVERE_HYPO_THRESHOLD` (25 mg/dL), an additional emergency release adds glucose proportionally to severity.
-
-A hard clamp at 1-400 mg/dL bounds the trace; the soft delta-damping sits outside it and engages only on a step that would overshoot the clamp in one move. The floor is deliberately below the CGM reporting floor of 40 mg/dL: a sensor that stops reporting does not stop the patient falling, and clamping the dynamics at the reporting floor makes every descent taper out there. The full algebra for every curve, envelope, and guardrail is in [`docs/math.md`](docs/math.md).
+The model has no glucagon counter-regulation: an untreated low keeps falling. Exported BG is clamped to 1-400 mg/dL, below the CGM reporting floor of 40 mg/dL, while the model state is not clamped. The algebra is in [`docs/math.md`](docs/math.md).
 
 
 ## Patient Model
@@ -98,22 +88,19 @@ Skills are mapped through a sigmoid and clipped to a configurable range (default
 
 | Trait | Sampled | Governs |
 |---|---|---|
-| `body_weight_kg` | Normal, clipped | HGO scale and the basal-dose anchor |
-| `insulin_resistance_factor` | Lognormal, clipped | `is_base`, `icr`, `correction_factor`, and the equilibrium anchor |
-| `glucose_effectiveness` | Lognormal around `GE_RATE` | Strength of the insulin-independent restoring pull |
-| `ge_anchor` | Normal about `GE_EQ_ANCHOR_MEAN`, lifted by resistance | The patient's own mean glucose level |
-| `ge_sigma_mult` | Lognormal, clipped | Within-patient glycemic variability |
+| `padova` | Log/logit-normal fitted to simglucose's 10 adults (`padova_adults.json`), within 1.25× of their range | All glucose-insulin kinetics, body weight and the interstitial lag |
+| `icr`, `correction_factor`, `basal_dose` | Lognormal error around the settings `padova.therapy` derives; the basal error shrinks with s3 | The patient's therapy |
+| `modality` | MDI with `MODALITY_MDI_FRACTION`, else a pump running AID with `PUMP_AID_FRACTION`, else sensor-augmented | Injections or pump; pump basal profile, low suspend, automated delivery |
 | `meal_appetite` | Lognormal, clipped | Per-meal carb amount |
 | `bolus_type` | Uniform over `BOLUS_VARIANTS` | Aspart, lispro, faster aspart or ultra-rapid lispro bolus PK |
 | `basal_type` | Uniform over `BASAL_VARIANTS` | Glargine U100 (73h), glargine U300 (101h) or degludec (133h) basal PK |
-| `cgm_lag_minutes` | Normal, clipped | Interstitial lag of this patient's sensor behind plasma glucose (0-20 min) |
 
 These traits are sampled independently of skill and give the population its between-patient spread in mean glucose, variability, and sensor timing.
 
 
 ## Insulin Sensitivity Model
 
-Insulin sensitivity follows a diurnal pattern modeled as a sum of Gaussian bumps: a morning resistance peak around 7 AM (the dawn phenomenon, source of the classic morning BG rise) and a nighttime sensitivity dip around 2 AM that can cause nocturnal lows. The morning peak's timing shifts day-to-day (configurable sigma) and a daily drift adds further variability; the per-step AR(1) noise term is present but its sigma is zero. During illness the IS factor ramps gradually toward a target and back down during recovery.
+Insulin sensitivity follows a diurnal pattern modeled as a sum of Gaussian bumps: a morning resistance peak around 7 AM (the dawn phenomenon, source of the classic morning BG rise) and a nighttime sensitivity dip around 2 AM that can cause nocturnal lows. The morning peak's timing shifts day-to-day (configurable sigma) and a daily drift adds further variability; the per-step AR(1) noise term is present but its sigma is zero. During illness the IS factor ramps gradually toward a target and back down during recovery. The resulting factor divides Padova's `Vmx` and `kp3`.
 
 Modifiers applied on top of the diurnal pattern:
 
@@ -129,13 +116,13 @@ Modifiers applied on top of the diurnal pattern:
 
 - **The carbohydrate log**: the patient is a meticulous logger — every carb event is written down at the moment it happens — but the grams and the glycaemic index are guesses. A meal logs the same carb count its bolus is dosed from; a rescue, a follow-up snack or a trend snack each carry their own error, drawn from the patient's carb-counting sigma. The logged glycaemic index sits around the truth with a spread that narrows with dosing competence. A guess of 0 g logs nothing. The exported carbohydrate is this log, not the truth: a second gamma curve built from the guessed grams and GI, laid at the true onset time, driving nothing. Blood glucose runs on the true curve, exported separately as `total_carb_true`. Insulin is logged the same way: `total_insulin`, `basal_insulin` and `bolus_insulin` carry the dose the patient meant to inject, and the `*_true` channels carry what the injection site actually absorbed.
 
-- **Basal insulin**: one long-acting injection per day, anchored to `HGO_base × 24h × (body_weight_kg / BODY_WEIGHT_MEAN_KG) × is_base / ICR` and absorbed through a Bateman one-compartment PK curve `f(t) = exp(-ke·t) − exp(-ka·t)` whose rates and action window are the patient's assigned analogue: glargine U100 (73h), glargine U300 (101h) or degludec (133h).
+- **Basal insulin**: on MDI, one long-acting injection per day, sized around the Padova steady basal and absorbed through a Bateman one-compartment PK curve `f(t) = exp(-ke·t) − exp(-ka·t)` whose rates and action window are the patient's assigned analogue: glargine U100 (73h), glargine U300 (101h) or degludec (133h).
 
-- **Bolus insulin**: dosed per meal from a carb count carrying skill-dependent error, with competent patients pre-bolusing and duration of action scaling as `√dose` about a 5U reference, so larger doses act longer and peak slightly later. Almost every dose is preceded by a glance at the CGM: below the patient's own hypo threshold the bolus is skipped and the meal carbs go untreated, and within `BOLUS_REDUCE_MARGIN` (30 mg/dL) above it the dose is cut. A main meal's bolus is forgotten outright with probability `MEAL_BOLUS_SKIP_BASE_PROB` (0.08) × (1 − s3); an extra snack's with 0.1 × (1 − s3), and the mid-afternoon slot's with `AFTERNOON_SNACK_BOLUS_SKIP_BASE` (0.15) × (1 − 0.5·s3).
+- **Bolus insulin**: dosed per meal from a carb count carrying skill-dependent error, with competent patients pre-bolusing and duration of action scaling as `√dose` about a 5U reference, so larger doses act longer and peak slightly later. Almost every dose is preceded by a glance at the CGM: below the patient's own hypo threshold the bolus is skipped and the meal carbs go untreated, and within `BOLUS_REDUCE_MARGIN` (30 mg/dL) above it the dose is cut. A main meal's bolus is forgotten outright with probability `MEAL_BOLUS_SKIP_BASE_PROB` (0.048) × (1 − s3); an extra snack's with 0.1 × (1 − s3), and the mid-afternoon slot's with `AFTERNOON_SNACK_BOLUS_SKIP_BASE` (0.175) × (1 − 0.5·s3).
 
 - **Corrections**: the CGM is checked at skill-dependent intervals, high-competence patients subtracting insulin-on-board before correcting and attentive ones acting on BG *trends* preemptively, while BG above `RAGE_BOLUS_BG_THRESHOLD` (300 mg/dL) can trigger rage bolusing. Below `SEVERE_HYPO_THRESHOLD` (25 mg/dL) the rescue bypasses the check interval altogether. What counts as low is one number per patient — a `hypo_threshold` spanning 50-70 mg/dL across the skill range, higher for the attentive and competent — and that single value fires the rescue and gates every bolus. Before eating again the patient nets off the rescue carbohydrate still absorbing, in a competence-scaled fraction, so one low is treated once rather than every few minutes; a rage-eat roll, likelier the less competent the patient, drops that arithmetic and treats on the reading alone. Every rescue queues a six-hour basal stand-down envelope, so the forward basal pipeline does not clear glucose while the patient is recovering.
 
-- **Alcohol**: more likely on weekends, holidays, and rare event days, it suppresses HGO by 30–70% for 4–8 hours starting 1–2 hours after drinking — on top of insulin's own suppression — causing the delayed nocturnal lows common in real T1DM patients.
+- **Alcohol**: more likely on weekends, holidays, and rare event days, it suppresses endogenous glucose production by 30–70% for 4–8 hours starting 1–2 hours after drinking, causing the delayed nocturnal lows common in real T1DM patients.
 
 - **Stress events**: occasional transient insulin-resistance multipliers (1.2–1.5×, 2–6h) model cortisol spikes from work, emotion, or poor sleep, at a frequency that falls with lifestyle consistency.
 
@@ -150,10 +137,10 @@ Modifiers applied on top of the diurnal pattern:
 
 ## Installation and Usage
 
-Requirements: Python 3.10+, numpy, pygame, pytest (for tests).
+Requirements: Python 3.10+, numpy, numba, scipy, pygame, pytest (for tests).
 
 ```bash
-pip install numpy pygame pytest
+pip install numpy numba scipy pygame pytest
 ```
 
 Interactive visualizer:
@@ -247,7 +234,7 @@ S           Screenshot (PNG)
 Q/ESC       Quit
 ```
 
-Curves: (1) Blood Glucose, (2) Carbs (logged) — the true absorption curve trails it dimmed, and the hover box gives its value, (3) Insulin (total, logged), (4) Basal (logged), (5) Bolus (logged), (6) Insulin Resistance (multiplier; >1 = resistant), (7) BG Delta, (8) Hepatic Output, (9) Glucose In.
+Curves: (1) Blood Glucose, (2) Carbs (logged) — the true absorption curve trails it dimmed, and the hover box gives its value, (3) Insulin (total, logged), (4) Basal (logged), (5) Bolus (logged), (6) Insulin Resistance (multiplier; >1 = resistant), (7) BG Delta, (8) Liver Glucose Output (Padova EGP), (9) Glucose In / Out (EGP plus gut appearance, with uptake dimmed).
 
 
 ## Comparison Against Real-World Datasets
@@ -255,11 +242,9 @@ Curves: (1) Blood Glucose, (2) Carbs (logged) — the true absorption curve trai
 [`diff/README.md`](diff/README.md) scores the simulator against three real CGM corpora — OhioT1DM, ShanghaiT1DM, and AZT1D — across distributional, variability, temporal, and episode metrics. The population is tuned against a separate record, so the report is a measurement of the distance to those cohorts, not a fit to them.
 
 
-## Comparison Against the UVA/Padova Simulator
+## UVA/Padova Engine
 
-- [`uva_padova/README.md`](uva_padova/README.md) — the exact meals, boluses, and basal a seed generates are replayed verbatim into a paired UVA/Padova virtual patient, isolating how the two physiologies answer the same behaviour.
-- [`uva_padova/EXCURSIONS.md`](uva_padova/EXCURSIONS.md) — sharing only the meal schedule and letting each engine dose for its own physiology, post-meal excursions are compared in amplitude, time-to-peak, area, and amplitude-normalised shape.
-- [`uva_padova/REALISM.md`](uva_padova/REALISM.md) — each simulator is treated as a synthetic-data source and measured for how far its output sits from the real cohorts, with the distance *between* those cohorts as the yardstick.
+`padova.py` is a numba-compiled port of the UVA/Padova model. `scripts/validate_padova.py` replays a 48 h scenario through it and through `simglucose` on all 30 bundled virtual patients. `scripts/fit_padova_population.py` fits the adult population that new patients are sampled from, `padova_adults.json`.
 
 
 ## Testing
@@ -279,11 +264,11 @@ The comparison report in [`diff/README.md`](diff/README.md) benchmarks the simul
 
 - **AZT1D** — Khamesian, S., Arefeen, A., Thompson, B. M., Grando, M. A., and Ghasemzadeh, H. *AZT1D: A Real-World Dataset for Type 1 Diabetes.* Dataset of 25 individuals with T1D on Automated Insulin Delivery (Tandem t:slim X2 Control-IQ) collected at Mayo Clinic Arizona over 6–8 weeks per patient, including CGM, basal/bolus insulin (with correction-specific amounts and bolus types), carbohydrate intake, and device-mode annotations. See the accompanying manuscript (Mayo Clinic / Arizona State University, 2025) for full study design and IRB protocol (#23-003065).
 
-The in-silico comparison in [`uva_padova/README.md`](uva_padova/README.md) benchmarks the simulator against the UVA/Padova model, run through the open-source `simglucose` engine.
+`padova.py` implements the UVA/Padova model and is validated against the open-source `simglucose` engine, whose adult parameter sets seed the patient population.
 
-- **UVA/Padova Type 1 Diabetes Simulator** — Dalla Man, C., Rizza, R. A., and Cobelli, C. *Meal Simulation Model of the Glucose–Insulin System.* IEEE Transactions on Biomedical Engineering 54(10), 1740–1749 (2007). doi:10.1109/TBME.2007.893506. Simulator update: Dalla Man, C., Micheletto, F., Lv, D., Breton, M., Kovatchev, B., and Cobelli, C. *The UVA/PADOVA Type 1 Diabetes Simulator: New Features.* Journal of Diabetes Science and Technology 8(1), 26–34 (2014). doi:10.1177/1932296813514502. The FDA-accepted 2008 version of this model is the in-silico reference used here.
+- **UVA/Padova Type 1 Diabetes Simulator** — Dalla Man, C., Rizza, R. A., and Cobelli, C. *Meal Simulation Model of the Glucose–Insulin System.* IEEE Transactions on Biomedical Engineering 54(10), 1740–1749 (2007). doi:10.1109/TBME.2007.893506. Simulator update: Dalla Man, C., Micheletto, F., Lv, D., Breton, M., Kovatchev, B., and Cobelli, C. *The UVA/PADOVA Type 1 Diabetes Simulator: New Features.* Journal of Diabetes Science and Technology 8(1), 26–34 (2014). doi:10.1177/1932296813514502. `padova.py` implements the FDA-accepted 2008 version.
 
-- **simglucose** — Xie, J. *simglucose: A Type-1 Diabetes Simulator as a Reinforcement Learning Environment in OpenAI Gym* (2018). An open-source Python implementation of the FDA-accepted UVA/Padova (2008) model. GitHub: <https://github.com/jxx123/simglucose> — the engine driven by the comparison scripts in `uva_padova/`.
+- **simglucose** — Xie, J. *simglucose: A Type-1 Diabetes Simulator as a Reinforcement Learning Environment in OpenAI Gym* (2018). An open-source Python implementation of the FDA-accepted UVA/Padova (2008) model. GitHub: <https://github.com/jxx123/simglucose> — the reference `scripts/validate_padova.py` checks `padova.py` against, and the source of the parameter sets in `padova_adults.json`.
 
 
 ## Related Projects
