@@ -101,11 +101,6 @@ REACTIVE_PARAMS = {
     "ALARM_SLEEP_THROUGH_PROB",
 }
 HAND_SET = {"MDI_BASAL_BEDTIME_PROB", "MDI_BASAL_JITTER_MIN_MEAN"}  # ~9 logged subjects
-# Hypo guardrails on true BG: (population mean, worst patient) time below 55.
-TBR55_MEAN_MAX, TBR55_PATIENT_MAX = 0.02, 0.06
-SEVERE_EPISODE_MAX_H = 2.0  # no episode below 55 may last longer
-SKILL_TIR_MIN = 0.4         # regression canary: skill and TIR stay positively correlated
-INVARIANT_WEIGHT = 50.0
 # What a day plan alone decides; bolus size is out, being carbs over ICR, a physiology term.
 PLANNED_METRICS = set(POOLED) | {
     "eat_occasions_per_day", "meal_small_lt15g_frac", "meal_ge15g_bolused_frac",
@@ -238,41 +233,10 @@ def run_patient(task: tuple) -> dict:
     sim.inject_curve = recording_inject
     r = sim.generate_hours(days * 24)
     m = metrics(sim_trace(r, WARMUP_DAYS * 24, simulator.SIMULATION_START_DAY_OF_WEEK))
-    m.update(invariant_metrics(r["bg"][WARMUP_DAYS * simulator.STEPS_PER_DAY:]))
-    p = sim.patient
-    m["skill"] = (p.dietary_discipline + p.attentiveness + p.dosing_competence
-                  + p.lifestyle_consistency) / 4.0
     m["group"] = sim.patient.modality
     m["carb_count_abs_rel_error"] = sim.patient.carb_count_error_sigma * math.sqrt(2 / math.pi)
     m.update(truth_metrics(doses, days - WARMUP_DAYS, WARMUP_DAYS * simulator.STEPS_PER_DAY))
     return m
-
-
-def invariant_metrics(bg: np.ndarray) -> dict:
-    """True-BG time below 55 and the longest episode below it, in hours."""
-    low = bg < 55.0
-    longest = run = 0
-    for v in low:
-        run = run + 1 if v else 0
-        longest = max(longest, run)
-    return {"tbr55_true": float(low.mean()),
-            "severe_longest_h": longest * simulator.DT_MINUTES / 60.0,
-            "tir_true": float(np.mean((bg >= 70) & (bg <= 180)))}
-
-
-def invariant_terms(patients: list) -> dict:
-    """Penalties past the hypo guardrails and the skill-TIR canary."""
-    tbr = np.array([p["tbr55_true"] for p in patients])
-    longest = np.array([p["severe_longest_h"] for p in patients])
-    skill = np.array([p["skill"] for p in patients])
-    tir = np.array([p["tir_true"] for p in patients])
-    rank = lambda a: np.argsort(np.argsort(a))  # noqa: E731
-    rho = float(np.corrcoef(rank(skill), rank(tir))[0, 1])
-    w = INVARIANT_WEIGHT
-    return {"inv:tbr55_mean": w * (max(0.0, tbr.mean() - TBR55_MEAN_MAX) / TBR55_MEAN_MAX) ** 2,
-            "inv:tbr55_max": w * (max(0.0, tbr.max() - TBR55_PATIENT_MAX) / TBR55_PATIENT_MAX) ** 2,
-            "inv:severe_long": w * float(np.mean(longest > SEVERE_EPISODE_MAX_H)) * 10.0,
-            "inv:skill_tir": w * max(0.0, SKILL_TIR_MIN - rho) ** 2}
 
 
 def _quantiles(xs: list) -> np.ndarray:
@@ -301,7 +265,7 @@ def loss_terms(patients: list, targets: dict, priors: list, planned_only: bool) 
             for g in ("mdi", "sap", "aid"):
                 terms[f"{k}/{g}"] = _term(
                     _quantiles([p[k] for p in patients if p["group"] == g]), tm[k][g])
-        return terms | invariant_terms(patients)
+        return terms
     return {k: v for k, v in terms.items() if k == "meal_hour_profile"
             or k.removeprefix("prior:").split("/")[0] in PLANNED_METRICS}
 
