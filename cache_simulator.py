@@ -100,7 +100,7 @@ TAIL_DOSE_SEED_STREAM = 1000033
 TAIL_BOLUS_U_RANGE = (0.5, 20.0)     # log-uniform
 TAIL_CARB_G_RANGE = (5.0, 120.0)     # log-uniform
 TAIL_CARB_GI_RANGE = (0.0, 100.0)    # uniform
-BOLUS_ANALOGUES = tuple(sorted(BOLUS_VARIANTS))
+TAIL_DOSE_REDRAWS = 8  # boundary doses tried against the tail floor before the row is re-drawn
 
 # Patient skills, FROZEN column order, written to skills.npy like icr.npy.
 SKILL_NAMES = ('dietary_discipline', 'attentiveness', 'dosing_competence',
@@ -137,7 +137,8 @@ DEFAULT_MAX_ATTEMPTS = 50    # soft cap: budget for meeting the hypo target per 
 # so this backstops the (essentially unreachable) case of a run of rail-hitters.
 _VALIDITY_HARD_EXTRA = 250
 DEFAULT_HYPO_MIN_FRAC = 0.05 # min fraction of time < 70 mg/dL for a hypo-designated row
-DEFAULT_RAIL_HIGH = BG_CLAMP_MAX - 1.0  # discard a window with any bg_observed >= this
+DEFAULT_RAIL_HIGH = BG_CLAMP_MAX - 1.0  # the ceiling a context may not sit pinned against
+DEFAULT_RAIL_PIN_MIN = 60.0  # a context with this long a run at or above rail_high is discarded
 DEFAULT_TAIL_REJECT_BELOW = 10.0  # re-draw a row whose any-arm tail bg_observed dips below; 0 = off
 DEFAULT_RAIL_LOW = BG_CLAMP_MIN + 1.0   # [CF] was a hardcoded 41, which discarded every trajectory reaching a severe low — precisely the population this corpus now exists to teach. Both rails are DERIVED so a future clamp change cannot desynchronise them; the filter only ever meant to drop rows pinned flat against a clamp.
 
@@ -212,15 +213,10 @@ NORM_EVENT_Z_MAX = 12.0
 
 
 def _norm_bg_risk(bg: np.ndarray) -> np.ndarray:
-    """Kovatchev risk transform (model risk space) of raw mg/dL ``bg``.
+    """Kovatchev risk transform of raw mg/dL ``bg``, as ``T1DMAI/utils.kovatchev_f_np``.
 
-    Clips to ``[BG_CLAMP_MIN, BG_CLAMP_MAX]`` then applies
-    ``f(g) = SCALE * (ln(g)^POWER - OFFSET)`` with the constants above, anchored
-    at ``f(40) = -sqrt(10)`` / ``f(400) = +sqrt(10)`` -- mirroring
-    ``T1DMAI/utils.kovatchev_f_np``, the transform the model applies to the bg
-    input BEFORE the z-score. The clip floor sits below the lower anchor, so the
-    output range is asymmetric: ``[f(10), f(400)] = [-6.82, +3.16]``.
-    Returns float64.
+    Clips to ``[BG_CLAMP_MIN, BG_CLAMP_MAX]``; ``f(40) = -sqrt(10)``, ``f(400) = +sqrt(10)``,
+    so the output range is ``[f(1), f(400)] = [-12.31, +3.16]``. Returns float64.
     """
     g = np.clip(np.asarray(bg, dtype=np.float64), BG_CLAMP_MIN, BG_CLAMP_MAX)
     return NORM_BG_RISK_SCALE * (np.log(g) ** NORM_BG_RISK_POWER - NORM_BG_RISK_OFFSET)
@@ -299,6 +295,7 @@ class RowConfig:
     tail_steps: int = DEFAULT_TAIL_STEPS
     warmup_offset_steps: int = DEFAULT_WARMUP_OFFSET_STEPS
     tail_reject_below: float = DEFAULT_TAIL_REJECT_BELOW
+    rail_pin_min: float = DEFAULT_RAIL_PIN_MIN
 
 
 @dataclasses.dataclass(frozen=True)
@@ -306,7 +303,6 @@ class RowDraws:
     """The row's draws off the dedicated dose stream, in their frozen order."""
     warmup_offset: int
     bolus_u: float
-    analogue: str
     carb_g: float
     carb_gi: float
 
@@ -340,24 +336,32 @@ def row_draws(seed: int, cfg: RowConfig) -> RowDraws:
     rng = np.random.default_rng([TAIL_DOSE_SEED_STREAM, int(seed)])
     warmup_offset = int(rng.integers(0, max(1, cfg.warmup_offset_steps)))
     bolus_u = _log_uniform(rng, *TAIL_BOLUS_U_RANGE)
-    analogue = str(rng.choice(BOLUS_ANALOGUES))
     carb_g = _log_uniform(rng, *TAIL_CARB_G_RANGE)
     carb_gi = float(rng.uniform(*TAIL_CARB_GI_RANGE))
-    return RowDraws(warmup_offset, bolus_u, analogue, carb_g, carb_gi)
+    return RowDraws(warmup_offset, bolus_u, carb_g, carb_gi)
+
+
+def redraw_dose(seed: int, k: int, draws: RowDraws) -> RowDraws:
+    """The row's ``k``-th replacement boundary dose; the warm-up offset is kept."""
+    rng = np.random.default_rng([TAIL_DOSE_SEED_STREAM, int(seed), int(k)])
+    bolus_u = _log_uniform(rng, *TAIL_BOLUS_U_RANGE)
+    carb_g = _log_uniform(rng, *TAIL_CARB_G_RANGE)
+    carb_gi = float(rng.uniform(*TAIL_CARB_GI_RANGE))
+    return RowDraws(draws.warmup_offset, bolus_u, carb_g, carb_gi)
 
 
 def boundary_dose(sim: T1DMSimulator, draws: RowDraws) -> BoundaryDose:
     """Draw the site-quality factor and the carb guess once, on a throwaway copy.
 
     The copy absorbs the draws, so ``sim``'s own streams stay where the context left
-    them and arm 0 continues it untouched, while every arm shares factor and guess.
+    them and arm 0 continues it untouched. The bolus is the patient's own analogue.
     """
     scratch = copy.deepcopy(sim)
     site_factor = float(scratch._site_quality(scratch.patient.lifestyle_consistency))
     _, event = scratch._logged_carb(draws.carb_g, draws.carb_gi)
     return BoundaryDose(
         bolus_u=draws.bolus_u,
-        analogue=draws.analogue,
+        analogue=sim.patient.bolus_type,
         site_factor=site_factor,
         carb_g=draws.carb_g,
         carb_gi=draws.carb_gi,
@@ -418,6 +422,15 @@ def _is_hypo_row(cache_idx: int, prob: float, seed_salt: int) -> bool:
     digest = hashlib.sha256(f'hypo:{seed_salt}:{cache_idx}'.encode()).hexdigest()
     u = (int(digest, 16) % 1_000_000_000) / 1_000_000_000
     return u < prob
+
+
+def _longest_run(mask: np.ndarray) -> int:
+    """Length of the longest run of True in ``mask``."""
+    best = run = 0
+    for v in mask:
+        run = run + 1 if v else 0
+        best = max(best, run)
+    return best
 
 
 def _count_crossings(x: np.ndarray, thresh: float, refractory_steps: int) -> int:
@@ -499,6 +512,7 @@ def simulate_to_boundary(
         'sum_bg': float(bg_obs.sum(dtype=np.float64)),
         'bg_min': float(bg_obs.min()),
         'bg_max': float(bg_obs.max()),
+        'ceiling_run_steps': _longest_run(bg_obs >= cfg.rail_high),
         'below54': below54,
         'below70': below70,
         'in_range': in_range,
@@ -524,8 +538,17 @@ def simulate_row(seed: int,
 
     The single row builder SPEC/cache.md names; keys match ``array_specs``."""
     sim, channels, stats, draws = simulate_to_boundary(seed, cfg)
-    dose = boundary_dose(sim, draws)
-    tails = run_tails(sim, dose, cfg)
+    for k in range(TAIL_DOSE_REDRAWS):
+        if k:
+            draws = redraw_dose(seed, k, draws)
+        dose = boundary_dose(sim, draws)
+        tails = run_tails(sim, dose, cfg)
+        floor_ok = (cfg.tail_reject_below <= 0.0
+                    or float(tails['bg_observed'].min()) >= cfg.tail_reject_below)
+        if floor_ok:
+            break
+    stats['tail_floor_ok'] = floor_ok
+    stats['dose_redraws'] = k
 
     arrays: dict[str, np.ndarray] = dict(channels)
     for name, arr in tails.items():
@@ -569,11 +592,11 @@ def _finish(
 
 
 def _resolve_row(cache_idx: int, cfg: RowConfig) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Rejection-sample the row at ``cache_idx``; validity reads the context and the tails.
+    """Rejection-sample the row at ``cache_idx``; validity reads the context alone.
 
-    Never stored: a rail-hitting context, or any tail below ``tail_reject_below`` (0 = off).
-    A hypo row prefers ``hypo_min_frac`` below ``hypo_threshold``, read off the context; past
-    ``max_attempts`` it keeps the hypo-richest valid one (``accepted=False``). None valid: raise."""
+    Never stored: a context pinned at the ceiling for ``rail_pin_min``, touching the low rail,
+    or whose re-drawn doses never clear ``tail_reject_below``. A hypo row prefers ``hypo_min_frac``
+    below ``hypo_threshold``; past ``max_attempts`` it keeps the hypo-richest valid one."""
     is_hypo = _is_hypo_row(cache_idx, cfg.hypo_prob, cfg.seed_salt)
     hard_cap = cfg.max_attempts + _VALIDITY_HARD_EXTRA
     best_valid: tuple[dict[str, np.ndarray], dict[str, Any]] | None = None
@@ -585,10 +608,10 @@ def _resolve_row(cache_idx: int, cfg: RowConfig) -> tuple[dict[str, np.ndarray],
         channels, stats = simulate_row(seed, cfg)
         n_sims += 1
 
-        if not (stats['bg_max'] < cfg.rail_high and stats['bg_min'] > cfg.rail_low):
-            continue  # rail-hitting context: never a stored candidate
-        if (cfg.tail_reject_below > 0.0
-                and float(channels['tail_bg_observed'].min()) < cfg.tail_reject_below):
+        pin_steps = max(1, int(round(cfg.rail_pin_min / DT_MINUTES)))
+        if stats['ceiling_run_steps'] >= pin_steps or stats['bg_min'] <= cfg.rail_low:
+            continue
+        if not stats['tail_floor_ok']:
             continue
 
         if not is_hypo:
@@ -609,9 +632,9 @@ def _resolve_row(cache_idx: int, cfg: RowConfig) -> tuple[dict[str, np.ndarray],
         ch, st = best_valid
         return _finish(ch, st, cache_idx, n_sims, is_hypo, accepted=False)
     raise RuntimeError(
-        f'row {cache_idx}: no valid row (context bg_observed in '
-        f'({cfg.rail_low}, {cfg.rail_high}), tails >= {cfg.tail_reject_below}) found in '
-        f'{hard_cap} attempts; check --rail-low / --rail-high / --tail-reject-below.'
+        f'row {cache_idx}: no valid row (context above {cfg.rail_low}, under {cfg.rail_high} '
+        f'for {cfg.rail_pin_min} min, tails >= {cfg.tail_reject_below}) found in {hard_cap} '
+        f'attempts; check --rail-low / --rail-high / --rail-pin-min / --tail-reject-below.'
     )
 
 
@@ -668,6 +691,7 @@ class StatAccumulator:
         self.bg_min = math.inf
         self.bg_max = -math.inf
         self.total_attempts = 0
+        self.n_dose_redraws = 0
         self.n_fallback = 0
         self.n_hypo_rows = 0
         self.n_hypo_qualified = 0
@@ -693,6 +717,7 @@ class StatAccumulator:
             self.dose_min[k] = min(self.dose_min[k], v)
             self.dose_max[k] = max(self.dose_max[k], v)
         self.total_attempts += stats['attempts']
+        self.n_dose_redraws += stats['dose_redraws']
         if not stats['accepted']:
             self.n_fallback += 1
         if stats['is_hypo_row']:
@@ -972,6 +997,7 @@ def _finalize_report(
         'tail_steps': params['tail_steps'],
         'tail_arms': params['tail_arms'],
         'tail_channels': params['tail_channels'],
+        'tail_reject_below': params['tail_reject_below'],
         'modality_mdi_fraction': params['modality_mdi_fraction'],
         'corpus': {
             'n_patients': n,
@@ -1040,6 +1066,7 @@ def _finalize_report(
             'accept_rate': n / acc.total_attempts if acc.total_attempts else 0.0,
             'mean_attempts_per_row': acc.total_attempts / n if n else 0.0,
             'n_fallback_rows': acc.n_fallback,
+            'n_dose_redraws': acc.n_dose_redraws,
             'n_hypo_designated': acc.n_hypo_rows,
             'n_hypo_qualified': acc.n_hypo_qualified,
         },
@@ -1237,8 +1264,10 @@ def _render_dataset_md(report: dict[str, Any]) -> str:
     lines.append(f'| Tails | {len(tails["arms"])} arms × {tails["tail_steps"]} steps, behaviour off |')
     lines.append(f'| Warmup discarded | {p["warmup_hours"]:.1f} h + U{{0..{p["warmup_offset_steps"] - 1}}} steps |')
     lines.append(f'| Seed salt | {p["seed_salt"]} |')
-    lines.append(f'| Rail filter | discard bg_observed ≥ {p["rail_high"]:.0f} or ≤ {p["rail_low"]:.0f} mg/dL |')
-    lines.append(f'| Tail filter | discard any tail bg_observed < {p.get("tail_reject_below", 0.0):g} mg/dL (0 = off) |')
+    lines.append(f'| Rail filter | discard bg_observed >= {p["rail_high"]:.0f} for '
+                 f'{p.get("rail_pin_min", 0.0):g} min, or <= {p["rail_low"]:.0f} mg/dL |')
+    lines.append(f'| Tail filter | re-draw the dose while any tail bg_observed < '
+                 f'{p.get("tail_reject_below", 0.0):g} mg/dL (0 = off) |')
     lines.append(f'| Hypo oversampling | prob {p["hypo_oversample"]:.3g}, ≥ {pct(p["hypo_min_frac"])} of time < {p["hypo_threshold"]:.0f} mg/dL |')
     lines.append(f'| Rejection cap | {p["max_attempts"]} attempts/row (soft) |')
     lines.append(f'| Compression | blosc2 zstd-{p["zstd_clevel"]} + byte-shuffle, {p["rows_per_chunk"]} rows/chunk |')
@@ -1275,6 +1304,7 @@ def build_cache(
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     rail_high: float = DEFAULT_RAIL_HIGH,
     rail_low: float = DEFAULT_RAIL_LOW,
+    rail_pin_min: float = DEFAULT_RAIL_PIN_MIN,
     tail_reject_below: float = DEFAULT_TAIL_REJECT_BELOW,
     seed_salt: int = 0,
     dataset_md: str = 'DATASET.md',
@@ -1321,6 +1351,7 @@ def build_cache(
         max_attempts=max_attempts,
         rail_high=rail_high,
         rail_low=rail_low,
+        rail_pin_min=rail_pin_min,
         hypo_prob=hypo_oversample,
         hypo_min_frac=hypo_min_frac,
         hypo_threshold=hypo_threshold,
@@ -1337,8 +1368,9 @@ def build_cache(
     print(f'Context:            {sim_hours} h ({context_steps} steps/patient)')
     print(f'Tails:              {N_TAIL_ARMS} arms x {tail_steps} steps ({", ".join(TAIL_ARMS)})')
     print(f'Warmup discarded:   {warmup_hours} h ({warmup_steps} steps) + U{{0..{warmup_offset_steps - 1}}}')
-    print(f'Rail filter:        discard bg_observed >= {rail_high} or <= {rail_low} mg/dL')
-    print(f'Tail filter:        discard any tail bg_observed < {tail_reject_below:g} mg/dL'
+    print(f'Rail filter:        discard bg_observed >= {rail_high} for {rail_pin_min:g} min,'
+          f' or <= {rail_low} mg/dL')
+    print(f'Tail filter:        re-draw the dose while any tail bg_observed < {tail_reject_below:g} mg/dL'
           + (' (off)' if tail_reject_below == 0.0 else ''))
     print(f'Hypo oversampling:  prob {hypo_oversample} (>= {hypo_min_frac} of time < {hypo_threshold:g} mg/dL)')
     print(f'Rejection cap:      {max_attempts} attempts/row (soft; hypo target)')
@@ -1439,6 +1471,7 @@ def build_cache(
             'max_attempts': int(max_attempts),
             'rail_high': float(rail_high),
             'rail_low': float(rail_low),
+            'rail_pin_min': float(rail_pin_min),
             'tail_reject_below': float(tail_reject_below),
             'seed_salt': int(seed_salt),
             'rows_per_chunk': int(effective_rpc),
@@ -1542,7 +1575,9 @@ def main() -> int:
     parser.add_argument('--max-attempts', type=int, default=DEFAULT_MAX_ATTEMPTS,
                         help='Soft rejection cap per row for meeting the hypo target.')
     parser.add_argument('--rail-high', type=float, default=DEFAULT_RAIL_HIGH,
-                        help='Discard a window with any bg_observed >= this (mg/dL).')
+                        help='Ceiling (mg/dL) a window may not sit pinned against.')
+    parser.add_argument('--rail-pin-min', type=float, default=DEFAULT_RAIL_PIN_MIN,
+                        help='Discard a window with a run this long (min) at or above --rail-high.')
     parser.add_argument('--rail-low', type=float, default=DEFAULT_RAIL_LOW,
                         help='Discard a window with any bg_observed <= this (mg/dL).')
     parser.add_argument('--tail-reject-below', type=float, default=DEFAULT_TAIL_REJECT_BELOW,
@@ -1600,6 +1635,7 @@ def main() -> int:
         max_attempts=args.max_attempts,
         rail_high=args.rail_high,
         rail_low=args.rail_low,
+        rail_pin_min=args.rail_pin_min,
         tail_reject_below=args.tail_reject_below,
         seed_salt=args.seed_salt,
         dataset_md=args.dataset_md,

@@ -115,6 +115,7 @@ BASAL_DOSE_MIN_FRAC = 0.5    # basal dose clip, as fractions of the Padova stead
 BASAL_DOSE_MAX_FRAC = 1.8
 PADOVA_GI_REF = 60.0  # GI at which a Padova patient's own gut rates apply unscaled
 PADOVA_GI_FACTOR_CLIP = (0.5, 2.0)
+PADOVA_REF_BOLUS_ANALOGUE = "aspart"  # analogue whose speed Padova's own ka1/ka2/kd represent
 ICR_MISTUNE_LOG_SIGMA = 0.069  # [FIT] lognormal error of the prescribed ICR around the derived one
 CF_MISTUNE_LOG_SIGMA = 0.066   # [FIT] same for the correction factor
 BASAL_DOSE_COMPETENCE_NOISE = 0.1  # [HIVAR 2x] 0.05→0.1 — day-to-day basal-dose noise
@@ -472,6 +473,7 @@ PUMP_SITE_CHANGE_DAYS = 3.0
 PUMP_SITE_QUALITY_DAMPING = 0.5        # cannula sites vary less than pen sites
 SAP_LOW_SUSPEND_PROB = 0.5             # SAP pumps that suspend at the patient's low threshold
 LOW_SUSPEND_MAX_MIN = 120.0
+LOW_SUSPEND_REARM_MIN = 120.0          # after a capped suspension, delivery runs this long first
 LOW_SUSPEND_RESUME_MARGIN = 20.0       # mg/dL above the threshold at which a suspension ends
 
 AID_TARGET = 136.0                     # [FIT] mg/dL the controller steers the 30-min prediction to
@@ -625,6 +627,7 @@ class SimulatorState:
     pump_site_q: float = 1.0
     pump_site_until_idx: int = -1
     pump_suspended_since_idx: int = -1     # -1 while the low suspend is off
+    pump_suspend_rearm_idx: int = 0        # the low suspend may not fire before this step
     aid_last_autobolus_idx: int = -9999
     pump_temp_factor: float = 1.0          # the rate multiplier delivered at the latest step
 
@@ -737,6 +740,13 @@ def gi_absorption_factor(gi: float) -> float:
 def gamma_peak_min(k: float, theta: float) -> float:
     """Minutes to the mode of a gamma(k, theta) action curve."""
     return max(k - 1.0, 0.0) * theta
+
+
+def analogue_absorption_factor(bolus_type: str) -> float:
+    """Multiplier on Padova's ka1/ka2/kd: the reference analogue's peak over this one's."""
+    ref, own = BOLUS_VARIANTS[PADOVA_REF_BOLUS_ANALOGUE], BOLUS_VARIANTS[bolus_type]
+    return (gamma_peak_min(ref["gamma_k"], ref["gamma_theta"])
+            / gamma_peak_min(own["gamma_k"], own["gamma_theta"]))
 
 
 def bateman_peak_min(ka_per_hour: float, ke_per_hour: float) -> float:
@@ -875,6 +885,14 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
     profile.bolus_gamma_k = bv["gamma_k"]
     profile.bolus_gamma_theta = bv["gamma_theta"]
     profile.bolus_dia_base_hours = bv["dia_base_hours"]
+    speed = analogue_absorption_factor(profile.bolus_type)
+    if speed != 1.0:
+        scaled = {**params, **{k: params[k] * speed for k in ("kd", "ka1", "ka2")}}
+        params, x0 = padova.derive(scaled)
+        _, icr_fast, cf_fast = padova.therapy(params, x0)
+        profile.padova, profile.padova_x0 = params, x0
+        profile.icr *= icr_fast / icr_ideal
+        profile.correction_factor *= cf_fast / cf_ideal
 
     profile.basal_type = str(rng.choice(list(BASAL_VARIANTS.keys())))
     av = BASAL_VARIANTS[profile.basal_type]
@@ -1255,10 +1273,14 @@ class T1DMSimulator:
                                  0.0, AID_MAX_TEMP_FACTOR))
         if p.pump_low_suspend:
             since = s.pump_suspended_since_idx
-            if since < 0 and s.bg_observed < p.hypo_threshold:
+            capped = since >= 0 and idx - since >= LOW_SUSPEND_MAX_MIN / DT_MINUTES
+            if (since < 0 and s.bg_observed < p.hypo_threshold
+                    and idx >= s.pump_suspend_rearm_idx):
                 s.pump_suspended_since_idx = idx
             elif since >= 0 and (s.bg_observed > p.hypo_threshold + LOW_SUSPEND_RESUME_MARGIN
-                                 or idx - since >= LOW_SUSPEND_MAX_MIN / DT_MINUTES):
+                                 or capped):
+                if capped:
+                    s.pump_suspend_rearm_idx = idx + int(LOW_SUSPEND_REARM_MIN / DT_MINUTES)
                 s.pump_suspended_since_idx = -1
             if s.pump_suspended_since_idx >= 0:
                 return 0.0
@@ -1273,7 +1295,8 @@ class T1DMSimulator:
             s.pump_site_until_idx = idx + int(PUMP_SITE_CHANGE_DAYS * STEPS_PER_DAY)
         hour = int((idx * DT_MINUTES / 60.0) % 24.0)
         rate = p.basal_dose / 24.0 * p.pump_basal_shape[hour] * s.pump_day_factor
-        s.pump_temp_factor = self._pump_temp_factor(idx) if self.behaviour_enabled else 1.0
+        s.pump_temp_factor = (self._pump_temp_factor(idx) if self.behaviour_enabled
+                              else self._post_hypo_factor(idx))
         amount = rate * DT_MINUTES / 60.0 * s.pump_temp_factor
         if amount <= 0.0:
             return
@@ -1982,8 +2005,9 @@ class T1DMSimulator:
             # current step. Overlapping envelopes are combined by taking the
             # min factor at each step, so the transition stays smooth no
             # matter how often corrections fire.
-            s.post_hypo_basal_suspend_windows.append(
-                (time_idx, time_idx + suspend_steps))
+            if p.modality != "aid":  # an AID controller already suspends on the prediction
+                s.post_hypo_basal_suspend_windows.append(
+                    (time_idx, time_idx + suspend_steps))
 
             # After a SEVERE hypo correction, recheck soon (don't wait the full
             # CGM interval). Mild hypos keep the normal cadence so they linger

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from simulator import (
     generate_patient, SKILL_MIN, SKILL_MAX,
     BOLUS_VARIANTS, BASAL_VARIANTS, BASAL_DOSE_INTERVAL_HOURS,
-    ICR_MISTUNE_LOG_SIGMA, CF_MISTUNE_LOG_SIGMA,
+    ICR_MISTUNE_LOG_SIGMA, CF_MISTUNE_LOG_SIGMA, analogue_absorption_factor,
 )
 import padova  # noqa: E402
 
@@ -74,7 +74,9 @@ class TestPhysiologicalParameters:
         unscale = {"Vmx": 1 / s, "kp3": 1 / s, "u2ss": s}
         for seed in range(20):
             p = make_patient(seed)
-            v = np.array([p.padova[k] * unscale.get(k, 1.0) for k in pop["names"]])
+            speed = analogue_absorption_factor(p.bolus_type)
+            own = unscale | {"kd": 1 / speed, "ka1": 1 / speed, "ka2": 1 / speed}
+            v = np.array([p.padova[k] * own.get(k, 1.0) for k in pop["names"]])
             assert np.all(v >= lo) and np.all(v <= hi), f"seed={seed}: outside the range"
             assert p.body_weight_kg == p.padova["BW"]
             eng = padova.Padova(p.padova, p.padova_x0)

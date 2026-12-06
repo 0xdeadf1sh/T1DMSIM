@@ -223,7 +223,7 @@ def test_tail_step_zero_carries_the_context_forward():
 
 
 def test_tail_filter_off_keeps_every_tail(tmp_path, monkeypatch):
-    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (20.0, 20.0))
+    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (40.0, 40.0))
     out = str(tmp_path / 'railed')
     report = cs.build_cache(
         out_dir=out, pool_size=6, context_steps=576, warmup_hours=24.0, n_jobs=1,
@@ -238,21 +238,21 @@ def test_tail_filter_off_keeps_every_tail(tmp_path, monkeypatch):
     rail_low = report['params']['rail_low']
     assert ctx_bg.min() > rail_low, 'every stored context clears the rail'
     floor = cs.DEFAULT_TAIL_REJECT_BELOW
-    assert tail_bg.min() < floor, 'a 20 U tail dips below the default floor and is kept'
+    assert tail_bg.min() < floor, 'a 40 U tail dips below the default floor and is kept'
     assert tail_bg.min() >= BG_CLAMP_MIN, 'the clamp is the only floor under it'
     assert tail_bg[:, 1].min() < floor, 'the bolus-only arm is the one that dips'
     assert tail_bg[:, 0].min() >= floor, 'the dose is what took it there'
 
 
-def test_tail_filter_redraws_rows_below_the_floor(tmp_path, monkeypatch):
-    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (8.0, 20.0))
+def test_tail_filter_redraws_the_dose_below_the_floor(tmp_path, monkeypatch):
+    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (8.0, 40.0))
     out = str(tmp_path / 'floored')
     report = cs.build_cache(
         out_dir=out, pool_size=8, context_steps=576, warmup_hours=24.0, n_jobs=1,
         dataset_md='', baseline_stats=None, seed_salt=0, events=True,
     )
-    assert report['params']['tail_reject_below'] == cs.DEFAULT_TAIL_REJECT_BELOW
-    assert report['sampling']['total_simulations'] > 8, 'some row was re-drawn'
+    assert report['tail_reject_below'] == cs.DEFAULT_TAIL_REJECT_BELOW
+    assert report['sampling']['n_dose_redraws'] > 0, 'some dose was re-drawn'
     tail_bg = np.asarray(blosc2.open(os.path.join(out, 'tail_bg_observed.b2nd'), mode='r'))
     assert tail_bg.min() >= cs.DEFAULT_TAIL_REJECT_BELOW
 
@@ -331,8 +331,7 @@ def test_pinning_a_dose_range_leaves_the_later_draws_in_place(monkeypatch):
     pinned = cs.row_draws(78, cfg)
     assert pinned.bolus_u == 20.0
     assert pinned.warmup_offset == free.warmup_offset
-    assert (pinned.analogue, pinned.carb_g, pinned.carb_gi) == (
-        free.analogue, free.carb_g, free.carb_gi)
+    assert (pinned.carb_g, pinned.carb_gi) == (free.carb_g, free.carb_gi)
 
 
 def test_dose_stream_is_independent_of_the_simulator():
@@ -344,7 +343,50 @@ def test_dose_stream_is_independent_of_the_simulator():
     assert cs.TAIL_BOLUS_U_RANGE[0] <= first.bolus_u <= cs.TAIL_BOLUS_U_RANGE[1]
     assert cs.TAIL_CARB_G_RANGE[0] <= first.carb_g <= cs.TAIL_CARB_G_RANGE[1]
     assert 0.0 <= first.carb_gi <= 100.0
-    assert first.analogue in BOLUS_VARIANTS
+
+
+def test_tail_bolus_is_the_patients_analogue():
+    sim, _, dose = _boundary(79, _cfg())
+    assert dose.analogue == sim.patient.bolus_type
+
+
+def test_redrawn_dose_keeps_the_warmup_offset():
+    cfg = _cfg()
+    first = cs.row_draws(80, cfg)
+    again = cs.redraw_dose(80, 1, first)
+    assert again.warmup_offset == first.warmup_offset
+    assert again != first and cs.redraw_dose(80, 1, first) == again
+
+
+def _sap_sim(seed: int) -> T1DMSimulator:
+    sim = T1DMSimulator(seed=seed)
+    sim.patient.modality, sim.patient.pump_low_suspend = "sap", False
+    for _ in range(STEPS_PER_DAY):
+        sim.generate()
+    return sim
+
+
+def test_behaviour_off_pump_keeps_a_queued_stand_down():
+    sim = _sap_sim(5)
+    idx = sim.state.current_idx
+    sim.state.post_hypo_basal_suspend_windows = [(idx - 36, idx + 36)]
+    sim.behaviour_enabled = False
+    sim.generate()
+    assert sim.state.pump_temp_factor < 0.9, 'SPEC §2: queued stand-downs keep running'
+
+
+def test_capped_low_suspend_rearms_only_after_the_rearm_window():
+    import simulator as _sim
+    sim = _sap_sim(6)
+    sim.patient.pump_low_suspend = True
+    sim.state.bg_observed = sim.patient.hypo_threshold - 10.0
+    start = sim.state.current_idx
+    factors = [sim._pump_temp_factor(start + i) for i in range(80)]
+    cap = int(_sim.LOW_SUSPEND_MAX_MIN / _sim.DT_MINUTES)
+    rearm = int(_sim.LOW_SUSPEND_REARM_MIN / _sim.DT_MINUTES)
+    assert all(f == 0.0 for f in factors[:cap])
+    assert all(f > 0.0 for f in factors[cap:cap + rearm])
+    assert factors[cap + rearm] == 0.0
 
 
 def test_dataset_md_reports_the_tails(tmp_path):
