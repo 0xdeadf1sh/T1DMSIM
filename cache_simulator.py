@@ -116,7 +116,7 @@ TAIL_REPORT_OFFSETS_MIN = (30, 60, 90, 120)
 # CACHE / COMPRESSION PARAMETERS
 # ============================================================================
 
-CACHE_FORMAT_VERSION = 'blosc2-ndarray-v4'
+CACHE_FORMAT_VERSION = 'blosc2-ndarray-v5'
 DEFAULT_ROWS_PER_CHUNK = 32
 DEFAULT_ZSTD_CLEVEL = 5
 # blosc2 chunks must fit a signed 32-bit byte count (the C-extension ceiling).
