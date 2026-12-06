@@ -202,7 +202,7 @@ Each step the base parameters are rescaled:
     Ib   = Ipb / Vi,   Ilb = m2 Ipb / (m1 + m30)
     kp1  = EGPb + kp2 Gpb + kp3 Ib
 
-`padova.sample_patient` draws `z ~ N(mu, (1 - lambda) S + lambda diag(S))`, `lambda = 0.5`, over the log of 24 free parameters and the logit of `b` and `d`; `mu` and `S` are the moments of simglucose's 10 adults (`padova_adults.json`), and a draw outside `[min / 1.25, 1.25 max]` of those adults is redrawn.
+`padova.sample_patient` draws `z ~ N(mu, (1 - lambda) S + lambda diag(S))`, `lambda = 0.5`, over the log of 24 free parameters and the logit of `b` and `d`; `mu` and `S` are the moments of simglucose's 10 adults (`padova_adults.json`), and a draw outside `[min / 1.25, 1.25 max]` of those adults is redrawn. An accepted draw then takes `Vmx <- s Vmx`, `kp3 <- s kp3`, `u2ss <- u2ss / s` with `s = INSULIN_POTENCY_SCALE` (1.8): `kp3 Ib` and the steady state are unchanged, and each unit of insulin acts `s` times as strongly.
 
 `padova.therapy` derives the ideal settings: basal `u2ss BW / 6000 * 1440` U/day; ICR `= 50 / B` with `B` the bolus that brings BG back to `Gb` 5 h after 50 g; CF `= Gb - BG` 6 h after 1 U. The patient's own settings:
 

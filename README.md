@@ -88,7 +88,7 @@ Skills are mapped through a sigmoid and clipped to a configurable range (default
 
 | Trait | Sampled | Governs |
 |---|---|---|
-| `padova` | Log/logit-normal fitted to simglucose's 10 adults (`padova_adults.json`), within 1.25× of their range | All glucose-insulin kinetics, body weight and the interstitial lag |
+| `padova` | Log/logit-normal fitted to simglucose's 10 adults (`padova_adults.json`), within 1.25× of their range, with insulin potency scaled by `INSULIN_POTENCY_SCALE` | All glucose-insulin kinetics, body weight and the interstitial lag |
 | `icr`, `correction_factor`, `basal_dose` | Lognormal error around the settings `padova.therapy` derives; the basal error shrinks with s3 | The patient's therapy |
 | `modality` | MDI with `MODALITY_MDI_FRACTION`, else a pump running AID with `PUMP_AID_FRACTION`, else sensor-augmented | Injections or pump; pump basal profile, low suspend, automated delivery |
 | `meal_appetite` | Lognormal, clipped | Per-meal carb amount |
