@@ -2136,7 +2136,7 @@ class T1DMSimulator:
                                 logged = logged * scale
                             if event is not None:
                                 event = event | {'dose': event['dose'] * scale}
-                        label = f"{label} (low-BG reduced ×{scale:.2f})"
+                        label = f"{label} (low-BG reduced x{scale:.2f})"
 
             self.inject_curve(curve, event_time, event_type, label=label, event=event,
                               logged=logged, gi=event_data.get('gi'))

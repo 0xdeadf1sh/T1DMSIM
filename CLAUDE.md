@@ -89,7 +89,7 @@ The three real datasets must live under `datasets/` (gitignored) for the full re
 `diff/stats.json` is a regenerated artefact; the report prose is templated and kept
 neutral/observational, so a re-run after simulator changes needs no hand-editing.
 
-Visualizer key bindings are documented in the README's "Visualizer Controls" section; the number keys follow the `CURVES` table in `visualizer.py`.
+Visualizer key bindings are documented in the README's "Visualizer keys" section; the number keys follow the `CURVES` table in `visualizer.py`.
 
 ## Code Style
 

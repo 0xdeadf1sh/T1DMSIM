@@ -106,7 +106,7 @@ CURVES = [
     {'key': 'total_insulin','name': 'Insulin (logged)', 'color': COLOR_INSULIN, 'unit': 'U/step','y_min': 0,   'y_max': 2,   'toggle_key': pygame.K_3, 'shadow': 'total_insulin_true'},
     {'key': 'basal_insulin','name': 'Basal (logged)',    'color': (120, 235, 255), 'unit': 'U/step','y_min': 0, 'y_max': 0.5, 'toggle_key': pygame.K_4, 'shadow': 'basal_insulin_true'},
     {'key': 'bolus_insulin','name': 'Bolus (logged)',    'color': (60, 180, 255),  'unit': 'U/step','y_min': 0, 'y_max': 2,   'toggle_key': pygame.K_5, 'shadow': 'bolus_insulin_true'},
-    {'key': 'insulin_resistance','name': 'Insulin Resistance','color': COLOR_IS,'unit': '×',  'y_min': 0,   'y_max': 2,   'toggle_key': pygame.K_6},
+    {'key': 'insulin_resistance','name': 'Insulin Resistance','color': COLOR_IS,'unit': 'x',  'y_min': 0,   'y_max': 2,   'toggle_key': pygame.K_6},
     {'key': 'bg_delta',    'name': 'BG Delta',          'color': COLOR_DELTA,   'unit': 'mg/dL', 'y_min': -15, 'y_max': 20,  'toggle_key': pygame.K_7},
     {'key': 'hgo',          'name': 'Liver Glucose Output', 'color': (230, 240, 70), 'unit': 'g/step', 'y_min': 0, 'y_max': 2.5, 'toggle_key': pygame.K_8},
     {'key': 'glucose_in', 'name': 'Glucose In / Out',   'color': (255, 90, 90), 'unit': 'g/step', 'y_min': 0, 'y_max': 5, 'toggle_key': pygame.K_9, 'shadow': 'glucose_out'},
@@ -326,7 +326,7 @@ class Visualizer:
         y += line_md + self._s(6)
 
         # Patient profile
-        draw_text(self.buffer, self.font_md, "— Patient Profile —", x, y, TEXT_DIM)
+        draw_text(self.buffer, self.font_md, "-- Patient Profile --", x, y, TEXT_DIM)
         y += line_md + self._s(4)
 
         p = self.sim.patient
@@ -349,7 +349,7 @@ class Visualizer:
             y += line_sm + self._s(2)
 
         y += self._s(10)
-        draw_text(self.buffer, self.font_md, "— Parameters —", x, y, TEXT_DIM)
+        draw_text(self.buffer, self.font_md, "-- Parameters --", x, y, TEXT_DIM)
         y += line_md + self._s(4)
 
         summary = self.sim.get_patient_summary()
@@ -369,7 +369,7 @@ class Visualizer:
         # Stats
         if self.data is not None and self.total_steps > 0:
             y += self._s(15)
-            draw_text(self.buffer, self.font_md, "— Statistics —", x, y, TEXT_DIM)
+            draw_text(self.buffer, self.font_md, "-- Statistics --", x, y, TEXT_DIM)
             y += line_md + self._s(4)
 
             bg = self.data['bg'][:self.total_steps]
@@ -380,7 +380,7 @@ class Visualizer:
             stats = [
                 ("Total Time", f"{self.total_steps * DT_MINUTES / 60:.0f}h ({self.total_steps * DT_MINUTES / 1440:.1f}d)"),
                 ("Mean BG", f"{bg.mean():.0f} mg/dL"),
-                ("BG Range", f"{bg.min():.0f}–{bg.max():.0f}"),
+                ("BG Range", f"{bg.min():.0f}-{bg.max():.0f}"),
                 ("Time in Range", f"{tir:.1f}%"),
                 ("Time Below", f"{tbr:.1f}%"),
                 ("Time Above", f"{tar:.1f}%"),
@@ -410,11 +410,11 @@ class Visualizer:
         # handler does (otherwise inserting a curve in the middle of CURVES
         # would silently drift labels off of the bindings).
         y += self._s(15)
-        draw_text(self.buffer, self.font_md, "— Curves (1-9) —", x, y, TEXT_DIM)
+        draw_text(self.buffer, self.font_md, "-- Curves (1-9) --", x, y, TEXT_DIM)
         y += line_md + self._s(4)
 
         for i, curve in enumerate(CURVES):
-            prefix = "●" if self.curve_visible[i] else "○"
+            prefix = "*" if self.curve_visible[i] else "-"
             color = curve['color'] if self.curve_visible[i] else TEXT_DIM
             tk = curve.get('toggle_key')
             digit = (tk - pygame.K_0) if tk is not None else None
@@ -424,14 +424,14 @@ class Visualizer:
 
         # Controls
         y += self._s(15)
-        draw_text(self.buffer, self.font_md, "— Controls —", x, y, TEXT_DIM)
+        draw_text(self.buffer, self.font_md, "-- Controls --", x, y, TEXT_DIM)
         y += line_md + self._s(2)
         controls = [
             "SPACE  Generate +24h",
             "R      Random reseed",
             "1-9    Toggle curves",
-            "←→     Scroll time",
-            "+−     Zoom",
+            "<- ->  Scroll time",
+            "+/-    Zoom",
             "HOME   Jump to start",
             "END    Jump to end",
             "A      Toggle all curves",
@@ -679,9 +679,9 @@ class Visualizer:
 
         # Sick/rare indicators
         if step < len(self.data['is_sick']) and self.data['is_sick'][step]:
-            tooltip_lines.append("⚠ SICK")
+            tooltip_lines.append("! SICK")
         if step < len(self.data['is_rare_day']) and self.data['is_rare_day'][step]:
-            tooltip_lines.append("⚠ RARE DAY")
+            tooltip_lines.append("! RARE DAY")
 
         # Draw tooltip box
         tt_line_h = self.font_sm.get_linesize()
@@ -789,7 +789,7 @@ class Visualizer:
             self.screenshot_msg = None
             return
 
-        title = "✓ SCREENSHOT SAVED"
+        title = "SCREENSHOT SAVED"
         path = self.screenshot_msg
         pad_x, pad_y = self._s(20), self._s(16)
         line_gap = self._s(6)
