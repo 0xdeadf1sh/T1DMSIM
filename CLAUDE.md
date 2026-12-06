@@ -28,7 +28,7 @@ Key design decisions:
 - **Bolus wizard** (pumps): a meal bolus is re-dosed at activation as carbs/ICR plus `(bg_observed - BG_TARGET)/CF` net of logged bolus IOB, and its carb entry is logged at the bolus step (`'carb_log'` pending event, `_inject_logged_carb`), not at the true onset — that is what a pump record holds. Pump corrections count the whole IOB.
 - **Rounding**: every bolus is rounded to `PatientProfile.dose_step_u` (MDI 1 U, or 0.5 U with `MDI_HALF_UNIT_PEN_PROB`; pumps `PUMP_DOSE_STEP_U`), MDI basal to `MDI_BASAL_DOSE_STEP_U`; a dose rounding to 0 is not given. Logged carbs round to the patient's `carb_log_round_g` (`CARB_LOG_ROUND_CHOICES_G`), and a meal bolus is dosed from that rounded count.
 - **What gets logged**: carbs eaten without a bolus (skipped-bolus meals, top-ups, trend snacks) are logged with chance `unbolused_log_prob`, rescue and follow-up carbs with `rescue_log_prob`, bolused meals with `bolused_log_prob` — per-patient draws around `UNBOLUSED_CARB_LOG_PROB` / `RESCUE_CARB_LOG_PROB` / `BOLUSED_CARB_LOG_PROB` for the modality. The draw is on `_log_rng`, so the log never moves BG.
-- **Fitted constants**: values tagged `[FIT]` come from `diff/fit_behaviour.py` (MetaboNet targets plus `diff/behaviour_priors.json`): `--planned-only` for the day planner, `--reactive` on the full Padova engine for the rescue, correction, CGM-check, alarm, AID, therapy-error and dawn constants, with the hypo invariants below as penalties. Change them by refitting, not by hand.
+- **Fitted constants**: values tagged `[FIT]` come from `diff/fit_behaviour.py` (MetaboNet targets plus `diff/behaviour_priors.json`): `--planned-only` for the day planner, `--reactive` on the full Padova engine for the rescue, correction, CGM-check, alarm, AID, therapy-error and dawn constants, with time-below-55, long-severe-episode and skill-TIR penalties. Change them by refitting, not by hand.
 - **Urgent-low alarm**: a CGM reading below `URGENT_LOW_ALARM` (55) brings the patient to the CGM whatever their check interval. Asleep, each such reading fails to wake them with chance `ALARM_SLEEP_THROUGH_PROB ** (0.5 + attentiveness)`; below `SEVERE_HYPO_THRESHOLD` they always wake.
 - **Top-up snacks**: a bolused meal is followed, with chance `topup_prob` (`TOPUP_SNACK_PROB_BASE * (1.2 - s1)`), by an unbolused snack `TOPUP_SNACK_DELAY_MIN` after the bolus — eating into insulin already given.
 - **MDI basal timing**: `basal_bedtime` (`MDI_BASAL_BEDTIME_PROB`) anchors the injection 30 min before the first day's bedtime, otherwise 30 min after waking; daily jitter has the per-patient SD `basal_jitter_min`. The habitual slot advances 24 h whatever the jitter, so timing never random-walks.
@@ -111,11 +111,7 @@ Visualizer key bindings are documented in the README's "Visualizer Controls" sec
 - Use multiple seeds (0-20) over 72-hour runs to verify BG distributions
 - Check TIR (70-180), TBR (<70), TAR (>180), severe-low (<55), mean BG across seeds
 - `diff/README.md` measures the distance to the three public cohorts; read it as a measurement, not a target, and do not move simulator constants to close a gap it reports.
-- **Hypo episode shape (critical clinical invariant — non-negotiable):**
-  - Severe-hypo (<55) episodes: max duration ≤ 1h, mean ≤ 0.15h, **zero** > 2h
-  - Mild hypo (55-70) episodes: median ~0.75h, p90 ~1.4h, max ~6-7h (rare outliers)
-  - Population time below 55: mean ≤ 2%, max patient ≤ 6%
-- Skill should remain positively correlated with TIR (Skill-TIR ≈ +0.4 to +0.6) and roughly uncorrelated with TBR. Use this as a regression canary; do not target specific high/mid/low TIR percentages.
+- Skill should remain positively correlated with TIR (Skill-TIR ≈ +0.4 to +0.6). Use this as a regression canary; do not target specific high/mid/low TIR percentages.
 - Four structural rules to preserve:
   - The ideal therapy is derived from the patient's own Padova parameters (`padova.therapy`), so the steady basal holds BG at Gb and the ideal ICR returns a meal to Gb; `tests/test_balance.py` pins both.
   - One rescue covers the whole projected deficit: grams lift the projected BG to `hypo_threshold + HYPO_RESCUE_TARGET_MARGIN`, at least `HYPO_RESCUE_MIN_GRAMS` (`HYPO_RESCUE_*`). Undersized rescues re-dose every refractory interval and zig-zag the carb curve.

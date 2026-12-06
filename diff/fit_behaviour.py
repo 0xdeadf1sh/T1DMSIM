@@ -101,7 +101,7 @@ REACTIVE_PARAMS = {
     "ALARM_SLEEP_THROUGH_PROB",
 }
 HAND_SET = {"MDI_BASAL_BEDTIME_PROB", "MDI_BASAL_JITTER_MIN_MEAN"}  # ~9 logged subjects
-# Hypo invariants from CLAUDE.md, on true BG: (population mean, worst patient) time below 55.
+# Hypo guardrails on true BG: (population mean, worst patient) time below 55.
 TBR55_MEAN_MAX, TBR55_PATIENT_MAX = 0.02, 0.06
 SEVERE_EPISODE_MAX_H = 2.0  # no episode below 55 may last longer
 SKILL_TIR_MIN = 0.4         # regression canary: skill and TIR stay positively correlated
@@ -261,7 +261,7 @@ def invariant_metrics(bg: np.ndarray) -> dict:
 
 
 def invariant_terms(patients: list) -> dict:
-    """Penalties past the CLAUDE.md hypo invariants and the skill-TIR canary."""
+    """Penalties past the hypo guardrails and the skill-TIR canary."""
     tbr = np.array([p["tbr55_true"] for p in patients])
     longest = np.array([p["severe_longest_h"] for p in patients])
     skill = np.array([p["skill"] for p in patients])
