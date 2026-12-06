@@ -371,6 +371,28 @@ def test_force_keeps_the_old_cache_when_the_args_are_bad(tmp_path):
     assert (out / 'meta.json').exists()
 
 
+def _tiny_build(out, **kw):
+    return cs.build_cache(out_dir=str(out), pool_size=2, context_steps=12, warmup_hours=2.0,
+                          n_jobs=1, dataset_md='', baseline_stats=None, tail_steps=2, **kw)
+
+
+def test_force_through_a_symlink_replaces_the_target(tmp_path):
+    target = tmp_path / 'disk' / 'cache'
+    _tiny_build(target)
+    link = tmp_path / 'link'
+    link.symlink_to(target, target_is_directory=True)
+    (tmp_path / 'disk' / 'cache.old').symlink_to(tmp_path)
+    _tiny_build(link, force=True)
+    assert link.is_symlink() and (target / 'meta.json').exists()
+    assert not os.path.lexists(tmp_path / 'disk' / 'cache.old')
+
+
+def test_trailing_slash_out_dir_builds(tmp_path):
+    _tiny_build(str(tmp_path / 'slash') + '/')
+    assert (tmp_path / 'slash' / 'meta.json').exists()
+    assert not (tmp_path / 'slash' / '.partial').exists()
+
+
 def test_redrawn_dose_keeps_the_warmup_offset():
     cfg = _cfg()
     first = cs.row_draws(80, cfg)
@@ -389,8 +411,9 @@ def test_row_builder_applies_no_floor_unless_asked(monkeypatch):
 
 
 def _sap_sim(seed: int) -> T1DMSimulator:
+    seed = next(s for s in range(seed, seed + 200) if T1DMSimulator(seed=s).patient.modality == "sap")
     sim = T1DMSimulator(seed=seed)
-    sim.patient.modality, sim.patient.pump_low_suspend = "sap", False
+    sim.patient.pump_low_suspend = False
     for _ in range(STEPS_PER_DAY):
         sim.generate()
     return sim

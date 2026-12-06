@@ -1286,6 +1286,14 @@ def _render_dataset_md(report: dict[str, Any]) -> str:
 # BUILD
 # ============================================================================
 
+def _remove_path(path: str) -> None:
+    """Delete ``path`` whether it is a directory, a file or a link; absent is fine."""
+    if os.path.islink(path) or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
 def build_cache(
     out_dir: str,
     pool_size: int,
@@ -1311,6 +1319,7 @@ def build_cache(
     events: bool = False,
 ) -> dict[str, Any]:
     """Build the cache at ``out_dir`` atomically and emit ``dataset_md``."""
+    out_dir = os.path.realpath(out_dir)
     if pool_size < 1:
         raise ValueError(f'pool_size must be >= 1, got {pool_size}')
     if not rail_low < rail_high:
@@ -1333,8 +1342,7 @@ def build_cache(
         )
 
     partial_dir = out_dir + '.partial'
-    if os.path.exists(partial_dir):
-        shutil.rmtree(partial_dir)
+    _remove_path(partial_dir)
     os.makedirs(partial_dir)
     warmup_steps = _steps_for_hours(warmup_hours)
     sim_hours = context_steps * DT_MINUTES / 60.0
@@ -1503,13 +1511,11 @@ def build_cache(
 
         old_dir = out_dir + '.old'
         if os.path.exists(out_dir):
-            if os.path.exists(old_dir):
-                shutil.rmtree(old_dir)
+            _remove_path(old_dir)
             os.rename(out_dir, old_dir)
         os.rename(partial_dir, out_dir)
-        _fsync_dir(os.path.dirname(os.path.abspath(out_dir)))
-        if os.path.exists(old_dir):
-            shutil.rmtree(old_dir)
+        _fsync_dir(os.path.dirname(out_dir))
+        _remove_path(old_dir)
     except BaseException:
         gc.collect()
         if os.path.exists(partial_dir):
@@ -1595,7 +1601,7 @@ def main() -> int:
     parser.add_argument('--no-baseline', action='store_true',
                         help='Skip the baseline distribution comparison in DATASET.md.')
     parser.add_argument('--force', action='store_true',
-                        help='Delete an existing --out-dir before building.')
+                        help='Replace an existing --out-dir once the new cache is built.')
     parser.add_argument('--events', action='store_true',
                         help='Also cache each dose as a point event at its onset step '
                              f'({", ".join(EVENT_CHANNELS)}) and fit '
