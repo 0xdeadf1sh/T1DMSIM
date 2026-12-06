@@ -358,6 +358,15 @@ def test_redrawn_dose_keeps_the_warmup_offset():
     assert again != first and cs.redraw_dose(80, 1, first) == again
 
 
+def test_row_builder_applies_no_floor_unless_asked(monkeypatch):
+    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (40.0, 40.0))
+    cfg = _cfg()
+    assert cfg.tail_reject_below == 0.0, 'the on-the-fly row keeps its first dose'
+    _, stats = cs.simulate_row(5, cfg)
+    assert stats['dose_redraws'] == 0 and stats['tail_floor_ok']
+    assert stats['tail_bg'].min() < cs.DEFAULT_TAIL_REJECT_BELOW
+
+
 def _sap_sim(seed: int) -> T1DMSimulator:
     sim = T1DMSimulator(seed=seed)
     sim.patient.modality, sim.patient.pump_low_suspend = "sap", False

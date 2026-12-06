@@ -294,7 +294,7 @@ class RowConfig:
     events: bool = False
     tail_steps: int = DEFAULT_TAIL_STEPS
     warmup_offset_steps: int = DEFAULT_WARMUP_OFFSET_STEPS
-    tail_reject_below: float = DEFAULT_TAIL_REJECT_BELOW
+    tail_reject_below: float = 0.0
     rail_pin_min: float = DEFAULT_RAIL_PIN_MIN
 
 
