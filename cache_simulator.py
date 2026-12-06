@@ -348,10 +348,12 @@ def boundary_dose(sim: T1DMSimulator, draws: RowDraws) -> BoundaryDose:
     """Draw the site-quality factor and the carb guess once, on a throwaway copy.
 
     The copy absorbs the draws, so ``sim``'s own streams stay where the context left
-    them and arm 0 continues it untouched. The bolus is the patient's own analogue.
+    them and arm 0 continues it untouched. The patient's own analogue; a pump's own site.
     """
     scratch = copy.deepcopy(sim)
     site_factor = float(scratch._site_quality(scratch.patient.lifestyle_consistency))
+    if sim.patient.modality != "mdi":
+        site_factor = float(sim.state.pump_site_q)
     _, event = scratch._logged_carb(draws.carb_g, draws.carb_gi)
     return BoundaryDose(
         bolus_u=draws.bolus_u,
@@ -541,6 +543,8 @@ def simulate_row(seed: int,
                     or float(tails['bg_observed'].min()) >= cfg.tail_reject_below)
         if floor_ok:
             break
+        if float(tails['bg_observed'][0].min()) < cfg.tail_reject_below:
+            break  # arm 0 carries no dose, so no re-draw can lift it
     stats['tail_floor_ok'] = floor_ok
     stats['dose_redraws'] = k
 
@@ -1214,7 +1218,7 @@ def _render_dataset_md(report: dict[str, Any]) -> str:
     lines.append(f'| Uncompressed channels | {_fmt_bytes(st["raw_channel_bytes"])} | exact ({st["compression_ratio"]:.2f}× ratio) |')
     lines.append(f'| **Carbs logged** | **{_fmt_mass_g(cons["carb_total_g"])}** | integral of the logged carb-appearance curve, incl. hypo rescue ({cons["carb_per_patient_g"]:.0f} g/patient, {cons["carb_per_day_g"]:.1f} g/day) |')
     lines.append(f'| **Logged carb events** | **{cons["meals_total"]:,}** | upward crossings of the logged curve, incl. hypo rescue ({cons["meals_per_patient"]:.2f}/patient, {cons["meals_per_day"]:.2f}/day) |')
-    lines.append(f'| **Insulin delivered** | **{cons["insulin_total_u"]:,.0f} U** (≈ {_fmt_vol_l(cons["insulin_total_litres_u100"])} of U-100) | integral of delivery ({cons["insulin_per_patient_u"]:.1f} U/patient, {cons["insulin_per_day_u"]:.1f} U/day) |')
+    lines.append(f'| **Insulin logged** | **{cons["insulin_total_u"]:,.0f} U** (≈ {_fmt_vol_l(cons["insulin_total_litres_u100"])} of U-100) | integral of the intended dose, before site quality ({cons["insulin_per_patient_u"]:.1f} U/patient, {cons["insulin_per_day_u"]:.1f} U/day) |')
     lines.append(f'| └ basal : bolus split | {pct(cons["basal_frac"])} : {pct(cons["bolus_frac"])} | exact (separate channels summed) |')
     lines.append(f'| Boluses | {cons["boluses_total"]:,} ({cons["boluses_per_day"]:.2f}/day) | threshold-crossings (merges overlapping PK tails) |')
     lines.append(f'| BG mean | {gly["bg_mean"]:.1f} mg/dL | exact |')
@@ -1319,22 +1323,19 @@ def build_cache(
         raise ValueError(f'hypo_min_frac must be in [0, 1], got {hypo_min_frac}')
     if max_attempts < 1:
         raise ValueError(f'max_attempts must be >= 1, got {max_attempts}')
-    if os.path.exists(out_dir):
-        if not force:
-            raise FileExistsError(
-                f'Cache directory {out_dir!r} already exists. Pass --force to overwrite.'
-            )
-        shutil.rmtree(out_dir)
+    if context_steps < 1:
+        raise ValueError(f'context_steps must be >= 1, got {context_steps}')
+    if tail_steps < 1:
+        raise ValueError(f'tail_steps must be >= 1, got {tail_steps}')
+    if os.path.exists(out_dir) and not force:
+        raise FileExistsError(
+            f'Cache directory {out_dir!r} already exists. Pass --force to overwrite.'
+        )
 
     partial_dir = out_dir + '.partial'
     if os.path.exists(partial_dir):
         shutil.rmtree(partial_dir)
     os.makedirs(partial_dir)
-
-    if context_steps < 1:
-        raise ValueError(f'context_steps must be >= 1, got {context_steps}')
-    if tail_steps < 1:
-        raise ValueError(f'tail_steps must be >= 1, got {tail_steps}')
     warmup_steps = _steps_for_hours(warmup_hours)
     sim_hours = context_steps * DT_MINUTES / 60.0
     effective_rpc = _resolve_rows_per_chunk(rows_per_chunk, pool_size, context_steps)
@@ -1500,8 +1501,15 @@ def build_cache(
         _fsync_file(meta_path)
         _fsync_dir(partial_dir)
 
+        old_dir = out_dir + '.old'
+        if os.path.exists(out_dir):
+            if os.path.exists(old_dir):
+                shutil.rmtree(old_dir)
+            os.rename(out_dir, old_dir)
         os.rename(partial_dir, out_dir)
         _fsync_dir(os.path.dirname(os.path.abspath(out_dir)))
+        if os.path.exists(old_dir):
+            shutil.rmtree(old_dir)
     except BaseException:
         gc.collect()
         if os.path.exists(partial_dir):

@@ -245,7 +245,7 @@ def test_tail_filter_off_keeps_every_tail(tmp_path, monkeypatch):
 
 
 def test_tail_filter_redraws_the_dose_below_the_floor(tmp_path, monkeypatch):
-    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (8.0, 40.0))
+    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (20.0, 60.0))
     out = str(tmp_path / 'floored')
     report = cs.build_cache(
         out_dir=out, pool_size=8, context_steps=576, warmup_hours=24.0, n_jobs=1,
@@ -350,6 +350,27 @@ def test_tail_bolus_is_the_patients_analogue():
     assert dose.analogue == sim.patient.bolus_type
 
 
+def test_pump_tail_bolus_goes_through_the_pumps_site():
+    seed = next(s for s in range(100) if T1DMSimulator(seed=s).patient.modality != "mdi")
+    sim, _, dose = _boundary(seed, _cfg())
+    assert dose.site_factor == sim.state.pump_site_q
+
+
+def test_arm0_below_the_floor_rejects_without_redraws():
+    _, stats = cs.simulate_row(5, _cfg(tail_reject_below=1000.0))
+    assert not stats['tail_floor_ok'] and stats['dose_redraws'] == 0
+
+
+def test_force_keeps_the_old_cache_when_the_args_are_bad(tmp_path):
+    out = tmp_path / 'cache'
+    out.mkdir()
+    (out / 'meta.json').write_text('{}')
+    with pytest.raises(ValueError):
+        cs.build_cache(out_dir=str(out), pool_size=2, context_steps=0, force=True, n_jobs=1,
+                       dataset_md='', baseline_stats=None)
+    assert (out / 'meta.json').exists()
+
+
 def test_redrawn_dose_keeps_the_warmup_offset():
     cfg = _cfg()
     first = cs.row_draws(80, cfg)
@@ -359,12 +380,12 @@ def test_redrawn_dose_keeps_the_warmup_offset():
 
 
 def test_row_builder_applies_no_floor_unless_asked(monkeypatch):
-    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (40.0, 40.0))
+    monkeypatch.setattr(cs, 'TAIL_BOLUS_U_RANGE', (80.0, 80.0))
     cfg = _cfg()
     assert cfg.tail_reject_below == 0.0, 'the on-the-fly row keeps its first dose'
-    _, stats = cs.simulate_row(5, cfg)
+    arrays, stats = cs.simulate_row(5, cfg)
     assert stats['dose_redraws'] == 0 and stats['tail_floor_ok']
-    assert stats['tail_bg'].min() < cs.DEFAULT_TAIL_REJECT_BELOW
+    assert arrays['tail_bg_observed'].min() < cs.DEFAULT_TAIL_REJECT_BELOW
 
 
 def _sap_sim(seed: int) -> T1DMSimulator:
