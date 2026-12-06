@@ -308,6 +308,7 @@ class TestHypoFollowupSnack:
         # The fitted fraction may be 0; these tests check the mechanism itself.
         import simulator as _sim
         monkeypatch.setattr(_sim, "HYPO_FOLLOWUP_FRACTION", 0.3)
+        monkeypatch.setattr(_sim, "INSULIN_ABSORPTION_NOISE_SIGMA", 0.0)
 
     def _trigger_correction(self, sim):
         sim.generate()

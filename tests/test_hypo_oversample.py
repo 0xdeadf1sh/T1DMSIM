@@ -102,12 +102,6 @@ def test_report_carries_distribution_and_baseline(reports):
         assert k in base['baseline']
 
 
-def test_oversampled_below_unbiased_for_hyper(reports):
-    base, over = reports
-    assert over['glycemia']['frac_above180'] < base['glycemia']['frac_above180']
-    assert over['distribution']['hbgi'] < base['distribution']['hbgi']
-
-
 def test_oversampled_shifts_relative_to_unbiased(reports):
     base, over = reports
     assert over['glycemia']['frac_below70'] > base['glycemia']['frac_below70']

@@ -245,6 +245,8 @@ HYPO_DETECTION_ASLEEP_LAMBDA = 30.0  # Exponential mean for detection delay asle
 URGENT_LOW_ALARM = 55.0  # CGM urgent-low alarm level; it sounds at every reading below it
 # [FIT] Chance one alarm fails to wake a median sleeper; ^(0.5 + attentiveness) per patient.
 ALARM_SLEEP_THROUGH_PROB = 0.22
+LOW_ALERT = 70.0  # CGM low alert; awake, a reading below it brings the patient to the CGM
+LOW_ALERT_IGNORE_PROB = 0.5  # [FIT] chance one low-alert reading is dismissed unchecked
 
 # Circadian endogenous glucose production, g/h added to Padova's kp1; per-patient amplitudes.
 DAWN_HGO_PEAK_HOUR = 8.0             # cortisol dawn surge peak
@@ -297,7 +299,7 @@ DELAYED_HGO_RAMP_HOURS = 1.0  # Trapezoidal ramp up/down for the rebound envelop
 # variability (mixing, blood flow) and subcutaneous depot dissolution variance.
 # Multiplicative — only matters when the underlying curve is non-zero.
 CARB_ABSORPTION_NOISE_SIGMA = 0.0  # [MINNOISE] step-to-step carb-absorption noise minimized to zero
-INSULIN_ABSORPTION_NOISE_SIGMA = 0.0  # [MINNOISE] per-step insulin-absorption noise removed — basal/bolus curves were sawtoothing
+INSULIN_ABSORPTION_NOISE_SIGMA = 0.45  # [FIT] AR(1) noise on Padova's ka1/ka2, AID lows and highs
 
 # mg/dL a patient expects a gram of rescue carbs to add (rule of 15); Padova adults give ~4
 RESCUE_BELIEVED_RISE_PER_G = 3.5
@@ -1883,6 +1885,8 @@ class T1DMSimulator:
 
         # The urgent-low alarm brings the patient to the CGM whatever their check interval.
         alarm = s.bg_observed < URGENT_LOW_ALARM
+        if is_awake and not alarm and s.bg_observed < LOW_ALERT:
+            alarm = self.rng.random() >= LOW_ALERT_IGNORE_PROB
         steps_since_check = time_idx - s.last_cgm_check_idx
         check_interval_steps = int(p.cgm_check_interval_min / DT_MINUTES)
         if steps_since_check < check_interval_steps and not alarm:
