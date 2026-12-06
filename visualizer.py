@@ -117,6 +117,12 @@ CURVES = [
 # HELPER: Draw text
 # ============================================================================
 
+def _override_bg(sim, bg):
+    """Set the starting BG in Padova's glucose compartments, not only the read-out."""
+    sim._padova.set_glucose(float(bg))
+    sim.state.bg = sim.state.bg_observed = float(bg)
+
+
 def draw_text(surface, font, text, x, y, color=TEXT_COLOR, anchor='topleft'):
     """Draw text with anchor support."""
     rendered = font.render(text, True, color)
@@ -977,8 +983,7 @@ if __name__ == '__main__':
         viz.scroll_x = 0
         viz._warmup(WARMUP_HOURS)
         if args.bg is not None:
-            viz.sim.state.bg = args.bg
-            viz.sim.state.bg_observed = args.bg
+            _override_bg(viz.sim, args.bg)
         viz._generate(24)
     if args.hours > 24:
         viz._generate(args.hours - 24)
@@ -992,8 +997,7 @@ if __name__ == '__main__':
         viz.scroll_x = 0
         viz._warmup(WARMUP_HOURS)
         if args.bg is not None:
-            viz.sim.state.bg = args.bg
-            viz.sim.state.bg_observed = args.bg
+            _override_bg(viz.sim, args.bg)
         viz._generate(args.hours)
 
     viz.run()
