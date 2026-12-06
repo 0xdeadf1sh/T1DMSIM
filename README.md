@@ -239,7 +239,7 @@ Curves: (1) Blood Glucose, (2) Carbs (logged) — the true absorption curve trai
 
 ## Comparison Against Real-World Datasets
 
-[`diff/README.md`](diff/README.md) scores the simulator against three real CGM corpora — OhioT1DM, ShanghaiT1DM, and AZT1D — across distributional, variability, temporal, and episode metrics. The population is tuned against a separate record, so the report is a measurement of the distance to those cohorts, not a fit to them. Its figures were generated before the UVA/Padova engine and describe the earlier model.
+The behaviour constants are fitted to per-subject self-management metrics from MetaboNet, by modality (`diff/fit_behaviour.py`). [`diff/build_report.py`](diff/build_report.py) compares the simulator against OhioT1DM, ShanghaiT1DM and AZT1D across distributional, variability, temporal and episode metrics when those datasets are present under `datasets/`; with `--baseline-only` it writes the simulator's own distribution to `diff/stats.json`, the baseline every cache's `DATASET.md` is compared against.
 
 
 ## UVA/Padova Engine
@@ -256,7 +256,7 @@ python -m pytest tests/ -v
 
 ## References
 
-The comparison report in [`diff/README.md`](diff/README.md) benchmarks the simulator against three publicly available T1D CGM datasets. Credit and citation requests for those datasets belong to their original authors.
+`diff/build_report.py` compares the simulator against three publicly available T1D CGM datasets. Credit and citation requests for those datasets belong to their original authors.
 
 - **OhioT1DM** — Marling, C., and Bunescu, R. *The OhioT1DM Dataset for Blood Glucose Level Prediction: Update 2020.* Proceedings of the 5th International Workshop on Knowledge Discovery in Healthcare Data (KDH @ ECAI 2020), CEUR Workshop Proceedings, vol. 2675, pp. 71–74. Distributed under a data-use agreement via Ohio University; please request access through the maintainers' instructions before redistributing.
 

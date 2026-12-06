@@ -2561,6 +2561,29 @@ def _build_extended_section(ext, cohorts):
 # ============================================================================
 # Main
 # ============================================================================
+def write_sim_baseline(cfg) -> None:
+    """diff/stats.json with the simulator alone, the baseline cache_simulator reads."""
+    items, _ = assemble_sim(n_seeds=cfg.n_seeds, days=cfg.days, warmup_h=cfg.warmup_h)
+    sim = assemble_cohort("Sim", items, trivial_regularize_5min, step_min=5)
+    d = sim["pooled_bg"]
+    lbgi, hbgi = kovatchev_risk(d)
+    entry = {
+        "n_records": len(sim["per"]),
+        "step_min": sim["step_min"],
+        "total_days": sum(p["days"] for p in sim["per"]),
+        "n_seeds": cfg.n_seeds, "days": cfg.days, "warmup_h": cfg.warmup_h,
+        "pooled_moments": central_moments(d),
+        "pooled_percentiles": percentile_row(d),
+        "pooled_risk": {"LBGI_pooled": lbgi, "HBGI_pooled": hbgi,
+                        "J_index_pooled": j_index(d), "M_value_pooled": m_value(d)},
+        "summary": cohort_summary(sim["per"]),
+    }
+    out = os.path.join(DIFF, "stats.json")
+    with open(out, "w") as f:
+        json.dump({"datasets": {"Sim": entry}}, f, indent=2, default=float)
+    print(f"Wrote {out}")
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)
@@ -2570,7 +2593,13 @@ def main():
                     help="simulated days per seed (default 70)")
     ap.add_argument("--warmup-h", type=int, default=24,
                     help="warm-up hours discarded per seed (default 24)")
+    ap.add_argument("--baseline-only", action="store_true",
+                    help="write only the simulator's entry of diff/stats.json; no cohorts")
     cfg = ap.parse_args()
+
+    if cfg.baseline_only:
+        write_sim_baseline(cfg)
+        return
 
     print("Loading OhioT1DM…")
     ohio_p = load_ohio_patients()
