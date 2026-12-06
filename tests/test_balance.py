@@ -109,6 +109,7 @@ def _quiet_sim(seed: int, initial_bg: float = 100.0) -> T1DMSimulator:
     sim.patient.body_weight_kg = 75.0
     sim.patient.insulin_resistance_factor = 1.0
     sim.patient.is_base = 1.0
+    sim.patient.modality = "mdi"  # a pump would deliver its own basal on top of the test's
     return sim
 
 

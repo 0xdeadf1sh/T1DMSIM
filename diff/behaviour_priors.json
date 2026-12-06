@@ -1,0 +1,50 @@
+{
+ "note": "Published population values used as fit priors. p50 is the target median of the per-patient metric, tolerance its 1-sigma scale. Metrics prefixed true_ and carb_count_ read the simulator's truth, which a real record does not hold.",
+ "priors": [
+  {
+   "metric": "carb_count_abs_rel_error",
+   "group": "all",
+   "p50": 0.209,
+   "tolerance": 0.05,
+   "weight": 1.0,
+   "source": "Brazeau AS et al. Diabetes Res Clin Pract 2013;99:19-23. doi:10.1016/j.diabres.2012.10.024",
+   "evidence": "adults, n=50, 448 meals: mean absolute error 15.4 +/- 7.8 g, 20.9 +/- 9.7% of meal carbohydrate"
+  },
+  {
+   "metric": "true_meal_missed_bolus_frac",
+   "group": "mdi",
+   "p50": 0.25,
+   "tolerance": 0.08,
+   "weight": 1.0,
+   "source": "Adolfsson P et al. Diabetes Technol Ther 2020;22:709-718. doi:10.1089/dia.2019.0411",
+   "evidence": "adults on MDI with connected pens and CGM: 24.7% of meals without a bolus from -15 to +60 min (baseline); MacLeod 2024 (doi:10.1089/dia.2023.0365) 34.9% in a mixed MDI cohort"
+  },
+  {
+   "metric": "true_eat_occasions_per_day",
+   "group": "all",
+   "p50": 5.3,
+   "tolerance": 1.0,
+   "weight": 1.0,
+   "source": "Ahola AJ et al. Sci Rep 2019;9:20063. doi:10.1038/s41598-019-56541-5; Roversi C et al. Diabetes Technol Ther 2020;22:749-759. doi:10.1089/dia.2019.0502",
+   "evidence": "FinnDiane adults, food records: median 6 meals/day (IQR 5-8); Brazeau cohort: 13.8 eating events per 3 days (4.6/day)"
+  },
+  {
+   "metric": "true_carb_frac_00_05",
+   "group": "all",
+   "p50": 0.012,
+   "tolerance": 0.01,
+   "weight": 1.0,
+   "source": "Ahola AJ et al. Sci Rep 2019;9:20063. doi:10.1038/s41598-019-56541-5",
+   "evidence": "1.2% of total energy intake between 00:00 and 04:59; energy stands in for carbohydrate"
+  },
+  {
+   "metric": "hypo_tx_g_median",
+   "group": "all",
+   "p50": 29.0,
+   "tolerance": 6.0,
+   "weight": 0.5,
+   "source": "Savard V et al. Can J Diabetes 2016;40:318-23. doi:10.1016/j.jcjd.2016.05.008; Murillo S et al. Ann Nutr Metab 2020;76:277-284. doi:10.1159/000509534",
+   "evidence": "adults: 32 +/- 24 g per hypoglycaemia event (271 events); 25.9 +/- 9.2 g per episode (483 episodes)"
+  }
+ ]
+}

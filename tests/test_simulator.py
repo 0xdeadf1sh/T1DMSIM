@@ -565,8 +565,10 @@ class TestBasalInjectionCadence:
     """
 
     def test_basal_cadence_matches_patient_duration(self):
-        for seed in [0, 5, 13, 27]:
+        seeds = [s for s in range(40) if T1DMSimulator(seed=s).patient.modality == "mdi"][:4]
+        for seed in seeds:
             sim = T1DMSimulator(seed=seed)
+            sim.patient.basal_jitter_min = 30.0  # population jitter (~3 h) swamps a 14-day median
             basal_indices: list = []
             original_inject = sim.inject_curve
 

@@ -29,36 +29,19 @@ SKILL_VARIANCE = 0.6  # [HIVAR 2x] 0.3→0.6 — wider skill spread
 SKILL_MIN = 0.15  # [HIVAR 2x] 0.25→0.15 — low-skill floor
 SKILL_MAX = 0.98  # [HIVAR 2x] 0.95→0.98 — high-skill ceiling
 
-# Wake/sleep
-WAKE_TIME_MEAN_HOURS = 7.5  # Mean wake time (hours from midnight). At 6.5 the dawn HGO
-                            # surge + breakfast absorption together peaked at hour 6-7,
-                            # while real cohorts (Ohio, Shanghai) peak at hour 8. 7.5 puts
-                            # breakfast at ~08:00 so the breakfast-absorption peak lands at
-                            # ~09:30, stacking with the (now later) dawn HGO peak to put
-                            # the diurnal maximum at hour 8 rather than hour 6-7.
-WAKE_TIME_SIGMA_BASE = 1.0  # [HIVAR 2x] 0.5→1.0 — wake-time scatter
-SLEEP_DURATION_MEAN_HOURS = 7.5
-SLEEP_DURATION_SIGMA_HOURS = 2.0  # [HIVAR 2x] 1.0→2.0 — sleep-length scatter
+# Wake/sleep. [FIT] = fitted to MetaboNet and literature priors by diff/fit_behaviour.py
+WAKE_TIME_MEAN_HOURS = 7.35  # [FIT] hours from midnight
+WAKE_TIME_SIGMA_BASE = 0.55  # [FIT]
+SLEEP_DURATION_MEAN_HOURS = 7.83  # [FIT]
+SLEEP_DURATION_SIGMA_HOURS = 1.77  # [FIT]
 
 # Meals
 MEALS_BASE = 4  # [GE-FIX] 3→4 — added a mid-afternoon eating occasion (see MEAL_TIME_OFFSETS_HOURS) to fill the lunch->dinner gap that left the afternoon BG sagging ~15 mg/dL below Ohio; heavy meal-timing jitter keeps it aperiodic (real forcing, not a deterministic daily bump)
-MEALS_EXTRA_LAMBDA = 3.5  # Extra meals Poisson lambda, scaled by (1 - s1). High value provides sub-day stochastic shocks that decorrelate the BG trace at mid-range lags.
-MEAL_TIME_OFFSETS_HOURS = [0.5, 5.0, 8.5, 12.0]  # Breakfast, lunch, afternoon snack, dinner (offset from wake); the wake+8.5 (~16:00) slot fills the old lunch->dinner gap.
-                                             # Dinner at wake+12 = 19:30 for the 7:30 wake
-                                             # population — the physiologic norm. Earlier
-                                             # values (10.0) placed dinner at 16:30, ending
-                                             # all carb absorption by ~18:00 and leaving the
-                                             # 18:00-00:00 window covered only by basal,
-                                             # which over-cleared into a -24 mg/dL post-
-                                             # dinner crash between hour 21 and midnight.
-MEAL_TIME_JITTER_BASE_MIN = 120.0  # [GE-FIX] 30→120 — real T1D meal times scatter by hours; this aperiodic timing spread decorrelates the deterministic daily BG hump that otherwise dominated the 4-12h autocorrelation once the trace was tightened by Sg
-MEAL_CARB_MEANS = [32.0, 42.0, 20.0, 35.0]  # breakfast, lunch, afternoon snack (20g), dinner. Dinner cut to 35g:
-                                       # the prior [48, 63, 75] over-shot Ohio's evening BG by
-                                       # +50 mg/dL at hour 21 and the morning BG by +27 at hour
-                                       # 10. Real T1Ds in published cohorts cluster nearer
-                                       # 40-60g for the main meals. Daily total of ~155 g still
-                                       # within Ohio's range once snacks/weekend jitter add ~30g.
-MEAL_CARB_SIGMA = 16.0  # [OHIO-CARB] 44→16 — per-meal size spread. The prior 44 with the max(0,·) floor truncated a wide Gaussian at zero, which inflated every meal's realised mean far above target (the population ate ~273 g/day vs Ohio's ~194). A realistic per-meal SD that barely clips typical 20-42g meals; between-patient spread now comes from meal_appetite, not per-meal noise.
+MEALS_EXTRA_LAMBDA = 1.92  # [FIT] extra meals Poisson lambda, scaled by (1 - s1)
+MEAL_TIME_OFFSETS_HOURS = [0.5, 4.74, 9.08, 11.89]  # [FIT] breakfast, lunch, snack, dinner
+MEAL_TIME_JITTER_BASE_MIN = 30.1  # [FIT]
+MEAL_CARB_MEANS = [39.7, 72.1, 25.8, 60.2]  # [FIT] breakfast, lunch, afternoon snack, dinner
+MEAL_CARB_SIGMA = 11.9  # [FIT] per-meal spread; between-patient spread is meal_appetite
 MEAL_CARB_DISCIPLINE_SCALE = 0.7  # How much s1 reduces carb intake
 # [OHIO-CARB] Per-patient multiplicative appetite: a lognormal "how much this
 # person eats" trait, orthogonal to skill (discipline already trims carbs via
@@ -67,10 +50,10 @@ MEAL_CARB_DISCIPLINE_SCALE = 0.7  # How much s1 reduces carb intake
 # its wide between-patient spread (sd ~90, range ~90-373) that per-meal noise
 # cannot supply. Applied to carb AMOUNT only, never meal count/timing, so the
 # ACF-relevant meal shocks are untouched.
-MEAL_APPETITE_LOG_SIGMA = 0.45  # [OHIO-CARB] between-patient appetite spread (lognormal sigma) — tuned so pooled carbs/day sd ~90 g matches Ohio
+MEAL_APPETITE_LOG_SIGMA = 0.43  # [FIT] between-patient appetite spread (lognormal sigma)
 MEAL_APPETITE_CLIP = (0.45, 2.05)  # [OHIO-CARB] clip the lognormal tails (smallest/largest eaters ~90 / ~370+ g/day)
 MEAL_CARB_SCALE = 1.08  # [OHIO-CARB] global fine-tune on all meal carb amounts to land the population mean on Ohio (~194 g/day)
-SNACK_CARB_MEAN = 20.0
+SNACK_CARB_MEAN = 22.9  # [FIT]
 SNACK_CARB_SIGMA = 20.0  # [HIVAR 2x] 10.0→20.0 — unused by generation
 
 # Every carb curve is the SPEC/invariants.md §5 GI gamma (gi_gamma_params).
@@ -205,17 +188,9 @@ ICR_MEAN = 8.0   # Insulin-to-carb ratio (1 unit per X grams). Lowered from 11.0
                  # `ideal_basal = HGO*24*is/ICR`, so lowering it raises both bolus and basal
                  # symmetrically while preserving the HGO-balances-basal invariant.
 ICR_SIGMA = 2.0
-BOLUS_TIMING_COMPETENT_MEAN = -15.0 # Minutes before meal (negative = before). Deepened from -5
-                                     # to -15 so the bolus is already active when breakfast
-                                     # carbs hit. With the shorter BOLUS_DIA_BASE_HOURS=2.5
-                                     # and earlier wake (06:30), a 5-min pre-bolus left the
-                                     # insulin curve trailing breakfast absorption by ~20 min,
-                                     # contributing to the morning hyper. A
-# small pre-bolus matches OhioT1DM behavior. Larger pre-boluses (e.g. -20 min)
-# caused the cohort-aligned post-meal envelope to dip below baseline before
-# rising, which is not seen in real CGM data.
-BOLUS_TIMING_INCOMPETENT_MEAN = 10.0  # Minutes after meal
-BOLUS_TIMING_SIGMA_BASE = 10.0  # [HIVAR 2x] 5.0→10.0 — bolus-timing scatter
+BOLUS_TIMING_COMPETENT_MEAN = -14.4  # [FIT] minutes from meal; negative = before
+BOLUS_TIMING_INCOMPETENT_MEAN = 14.8  # [FIT]
+BOLUS_TIMING_SIGMA_BASE = 12.1  # [FIT]
 
 # Basal: basal_curve (Bateman), f(t)=exp(-ke t)-exp(-ka t); action window ends at 3% area left.
 BASAL_VARIANTS = {
@@ -225,10 +200,8 @@ BASAL_VARIANTS = {
 }
 BASAL_DOSE_INTERVAL_HOURS = 24.0  # every analogue is injected once daily
 
-# Carb counting error — relative SD around the true carb amount. A high
-# sigma is the dominant source of meal-bolus crashes that push TBR1 well
-# above the real-cohort band, so this is kept modest.
-CARB_COUNT_ERROR_SIGMA_BASE = 0.60  # [HIVAR] 0.30→0.60 — wider carb-count error (drives more post-meal excursions both ways).
+# Carb counting error — relative SD around the true carb amount.
+CARB_COUNT_ERROR_SIGMA_BASE = 0.41  # [FIT]
 
 # Asymmetric carb-count bias. Real T1D patients err on the side of under-bolusing
 # because they fear hypos more than mild post-meal hypers (the classic "round
@@ -243,6 +216,8 @@ CARB_COUNT_UNDERBOLUS_BIAS = 0.0    # Zeroed. Stepped -0.20 → -0.10 → 0.0. W
                                      # T1Ds in well-controlled cohorts dose closer to truth.
 
 # The patient logs every carb event at its true onset step; the grams and GI are guesses.
+CARB_COUNT_LARGE_MEAL_PIVOT_G = 45.0   # meals above this are underestimated (Roversi 2020)
+CARB_COUNT_LARGE_MEAL_SLOPE = 0.28     # grams underestimated per gram above the pivot
 GI_GUESS_SIGMA_BASE = 15.0     # per-patient GI-guess SD = base * (1.3 - s3)^2, the carb-count shape
 CARB_LOG_SEED_STREAM = 1000003  # keyed with the sim seed: a guess never draws from self.rng
 
@@ -280,9 +255,9 @@ HYPO_THRESHOLD_SKILL_MID = 0.5    # population-median skill_avg; the gain is app
 BOLUS_REDUCE_MARGIN = 30.0         # Band above hypo_threshold in which the bolus is reduced rather than skipped (was the gap between the old global 75 and 105).
 BOLUS_REDUCE_FACTOR_BASE = 0.3     # Reduction floor — multiplied by (1 + 0.3*dosing_competence). When the BG-aware gate engages near borderline-low, the bolus is halved (or more) rather than scaled down marginally.
 BOLUS_BG_CHECK_BASE_PROB = 0.95    # Probability a patient checks CGM before bolusing; +0.05*attentiveness. Essentially every bolus is gated.
-MEAL_BOLUS_SKIP_BASE_PROB = 0.08   # 0.25->0.08 — the high skip rate was a pre-OU ACF trick (un-bolused meals as decorrelating shocks). The Ornstein-Uhlenbeck glucose-effectiveness equilibrium now carries the ACF, so the heavy skipping is vestigial: restoring most meal bolusing lifts the (too-low) bolus share and sharpens the diurnal amplitude toward Ohio WITHOUT raising the 8h ACF (verified: acf8h ~0.02 either way). Still weighted by (1 - s3) for realistic occasional misses.
+MEAL_BOLUS_SKIP_BASE_PROB = 0.048  # [FIT] weighted by (1 - s3)
 AFTERNOON_SNACK_SLOT = 2            # [GE-FIX] index into MEAL_TIME_OFFSETS_HOURS of the mid-afternoon eating occasion
-AFTERNOON_SNACK_BOLUS_SKIP_BASE = 0.15  # 0.55->0.15 — likewise vestigial now the OU carries the ACF/afternoon shape; a modest residual keeps some real grazing un-bolused. Weighted by (1 - 0.5*s3).
+AFTERNOON_SNACK_BOLUS_SKIP_BASE = 0.175  # [FIT] weighted by (1 - 0.5*s3)
 
 # Hypo correction
 # One rescue sized to the whole projected deficit, so a deep low is not treated in small, frequent doses.
@@ -581,8 +556,8 @@ RAGE_BOLUS_PROBABILITY_BASE = 0.05 # Base chance of rage bolusing when above thr
 SIMULATION_START_DAY_OF_WEEK = 0       # Starting day of week (0=Monday, 6=Sunday)
 WEEKEND_WAKE_DELAY_HOURS_MIN = 1.0     # Min extra hours slept in on weekends/holidays
 WEEKEND_WAKE_DELAY_HOURS_MAX = 2.0     # Max extra hours slept in on weekends/holidays
-WEEKEND_MEAL_JITTER_MULTIPLIER = 1.5   # Meal timing variability multiplier on weekends
-WEEKEND_CARB_INCREASE_FRACTION = 0.15  # Fraction by which carb amounts can increase on weekends
+WEEKEND_MEAL_JITTER_MULTIPLIER = 1.44  # [FIT] meal timing variability multiplier on weekends
+WEEKEND_CARB_INCREASE_FRACTION = 0.057  # [FIT] fraction by which weekend carb amounts can grow
 
 # Public holidays (non-weekend working days treated as weekend for behavior)
 PUBLIC_HOLIDAYS_PER_YEAR_MIN = 10      # Minimum number of public holidays per year
@@ -642,6 +617,53 @@ STRESS_IS_RAMP_HOURS = 0.5             # Trapezoidal ramp up/down for stress env
 
 ANOMALOUS_EVENT_PROBABILITY = 0.01     # Per-day probability of one anomalously slow meal
 ANOMALOUS_MEAL_GI_MAX = 20.0           # that meal's GI is uniform on [0, this]
+
+# ===== THERAPY MODALITY, DEVICES AND LOGGING HABITS =====
+
+MODALITY_MDI_FRACTION = 0.5            # share of patients on injections; the rest wear a pump
+PUMP_AID_FRACTION = 0.6                # share of pump patients whose pump runs automated delivery
+MODALITY_CODES = {"mdi": 0, "sap": 1, "aid": 2}  # frozen: SPEC/cache.md modality.npy
+
+MDI_HALF_UNIT_PEN_PROB = 0.075         # [FIT] MDI patients dialling half units, not whole
+MDI_BASAL_DOSE_STEP_U = 1.0            # long-acting pens dial whole units
+PUMP_DOSE_STEP_U = 0.05                # pump bolus increment
+CARB_LOG_ROUND_CHOICES_G = (1.0, 5.0, 10.0)  # grams a patient rounds a logged carb count to
+CARB_LOG_ROUND_PROBS = (0.3, 0.4, 0.3)
+
+MDI_BASAL_BEDTIME_PROB = 0.5           # MDI patients injecting basal at bedtime, not on waking
+MDI_BASAL_JITTER_MIN_MEAN = 180.0      # population-median SD of a patient's daily basal timing, min
+MDI_BASAL_JITTER_LOG_SIGMA = 0.6       # lognormal spread of that SD between patients
+
+EXTRA_SNACK_WAKE_MARGIN_H = 1.0        # extra snacks fall at least this far inside the awake window
+
+TOPUP_SNACK_PROB_BASE = 0.22           # [FIT] P(unbolused top-up after a bolused meal), x (1.2-s1)
+TOPUP_SNACK_DELAY_MIN = (45.0, 150.0)  # minutes after the bolus
+TOPUP_SNACK_G_MEAN = 21.7  # [FIT]
+TOPUP_SNACK_G_SIGMA = 8.0
+TOPUP_SNACK_G_MIN = 5.0
+
+UNBOLUSED_CARB_LOG_PROB = {"mdi": 0.80, "sap": 0.074, "aid": 0.29}  # [FIT] mean per modality
+RESCUE_CARB_LOG_PROB = {"mdi": 0.6, "sap": 0.3, "aid": 0.3}
+BOLUSED_CARB_LOG_PROB = {"mdi": 0.84, "sap": 0.87, "aid": 0.85}  # [FIT] rest: bolus, no carb entry
+CARB_LOG_PROB_SIGMA = 0.2              # between-patient spread of both log probabilities
+
+PUMP_BASAL_DAWN_BOOST = 0.20           # programmed rate lift over 03-08 h, relative to the mean
+PUMP_BASAL_DAWN_HOURS = (3, 8)
+PUMP_SITE_CHANGE_DAYS = 3.0
+PUMP_SITE_QUALITY_DAMPING = 0.5        # cannula sites vary less than pen sites
+SAP_LOW_SUSPEND_PROB = 0.5             # SAP pumps that suspend at the patient's low threshold
+LOW_SUSPEND_MAX_MIN = 120.0
+LOW_SUSPEND_RESUME_MARGIN = 20.0       # mg/dL above the threshold at which a suspension ends
+
+AID_TARGET = 115.0                     # mg/dL the controller steers the 30-minute prediction to
+AID_PREDICTION_STEPS = 6
+AID_ERROR_FOR_DOUBLE = 60.0            # mg/dL of predicted excess that doubles the basal rate
+AID_MAX_TEMP_FACTOR = 4.0
+AID_SUSPEND_BELOW = 80.0               # predicted mg/dL at which the controller stops delivery
+AID_AUTOBOLUS_ABOVE = 180.0            # predicted mg/dL above which it adds an automatic correction
+AID_AUTOBOLUS_FRACTION = 0.6
+AID_AUTOBOLUS_INTERVAL_MIN = 60.0
+AID_MANUAL_CORRECTION_LIFT = 50.0      # mg/dL an AID patient's own correction threshold rises
 
 # ============================================================================
 # DATA STRUCTURES
@@ -711,6 +733,18 @@ class PatientProfile:
     basal_miss_prob: float = 0.01
     meal_jitter_sigma_min: float = 30.0
 
+    modality: str = "mdi"                  # "mdi", "sap" or "aid"
+    dose_step_u: float = 1.0               # smallest bolus increment the patient doses in
+    carb_log_round_g: float = 1.0
+    basal_bedtime: bool = False            # MDI: basal at bedtime rather than on waking
+    basal_jitter_min: float = MDI_BASAL_JITTER_MIN_MEAN
+    topup_prob: float = 0.0
+    unbolused_log_prob: float = 0.8
+    rescue_log_prob: float = 0.6
+    bolused_log_prob: float = 0.9
+    pump_basal_shape: np.ndarray = field(default_factory=lambda: np.ones(24))  # hourly, mean 1
+    pump_low_suspend: bool = False
+
 
 @dataclass
 class ActiveCurve:
@@ -772,6 +806,12 @@ class SimulatorState:
     # call). Advanced by the fixed once-daily BASAL_DOSE_INTERVAL_HOURS (24h)
     # after each schedule, decoupled from the analogue's action duration.
     next_basal_due_idx: int = -1
+    pump_day_factor: float = 1.0           # today's basal adjustment, applied to the pump profile
+    pump_site_q: float = 1.0
+    pump_site_until_idx: int = -1
+    pump_suspended_since_idx: int = -1     # -1 while the low suspend is off
+    aid_last_autobolus_idx: int = -9999
+    pump_temp_factor: float = 1.0          # the rate multiplier delivered at the latest step
 
 
 # ============================================================================
@@ -978,6 +1018,13 @@ def envelope_intensity(time_idx: int, start_idx: int, end_idx: int,
     return max(0.0, intensity)
 
 
+def carb_count_bias(grams: float) -> float:
+    """Mean relative error of a carb count: flat, then underestimating big meals."""
+    excess = max(0.0, grams - CARB_COUNT_LARGE_MEAL_PIVOT_G)
+    return CARB_COUNT_UNDERBOLUS_BIAS - (
+        CARB_COUNT_LARGE_MEAL_SLOPE * excess / grams if grams > 0.0 else 0.0)
+
+
 def compute_hgo_rate(insulin_per_step: float) -> float:
     """Hill-function HGO rate (g/hr) given current plasma insulin per step.
 
@@ -1131,6 +1178,28 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
 
     profile.wake_time_hours = np.clip(profile.wake_time_hours, 4.0, 12.0)
 
+    if rng.random() < MODALITY_MDI_FRACTION:
+        profile.modality = "mdi"
+        profile.dose_step_u = 0.5 if rng.random() < MDI_HALF_UNIT_PEN_PROB else 1.0
+    else:
+        profile.modality = "aid" if rng.random() < PUMP_AID_FRACTION else "sap"
+        profile.dose_step_u = PUMP_DOSE_STEP_U
+    profile.carb_log_round_g = float(rng.choice(CARB_LOG_ROUND_CHOICES_G, p=CARB_LOG_ROUND_PROBS))
+    profile.basal_bedtime = bool(rng.random() < MDI_BASAL_BEDTIME_PROB)
+    profile.basal_jitter_min = float(MDI_BASAL_JITTER_MIN_MEAN * np.exp(
+        rng.normal(0.0, MDI_BASAL_JITTER_LOG_SIGMA)) / (0.5 + s4))
+    profile.topup_prob = float(np.clip(TOPUP_SNACK_PROB_BASE * (1.2 - s1), 0.0, 1.0))
+    profile.unbolused_log_prob = float(np.clip(rng.normal(
+        UNBOLUSED_CARB_LOG_PROB[profile.modality], CARB_LOG_PROB_SIGMA), 0.0, 1.0))
+    profile.rescue_log_prob = float(np.clip(rng.normal(
+        RESCUE_CARB_LOG_PROB[profile.modality], CARB_LOG_PROB_SIGMA), 0.0, 1.0))
+    profile.bolused_log_prob = float(np.clip(rng.normal(
+        BOLUSED_CARB_LOG_PROB[profile.modality], CARB_LOG_PROB_SIGMA), 0.0, 1.0))
+    shape = np.ones(24)
+    shape[PUMP_BASAL_DAWN_HOURS[0]:PUMP_BASAL_DAWN_HOURS[1]] += PUMP_BASAL_DAWN_BOOST
+    profile.pump_basal_shape = shape / shape.mean()
+    profile.pump_low_suspend = profile.modality == "sap" and bool(rng.random() < SAP_LOW_SUSPEND_PROB)
+
     return profile
 
 
@@ -1188,6 +1257,7 @@ class T1DMSimulator:
         self._logged_basal_totals: np.ndarray = np.zeros(_init_len)  # intended, before site quality
         self._logged_bolus_totals: np.ndarray = np.zeros(_init_len)
         self._events = EventLog()
+        self._pump_kernel_cache: tuple | None = None
         self._log_rng = np.random.default_rng([CARB_LOG_SEED_STREAM, seed])
 
         # EMA-smoothed insulin level used by the HGO Hill function. Models
@@ -1248,6 +1318,7 @@ class T1DMSimulator:
         self._logged_basal_totals = np.zeros(_init_len)  # intended, before site quality
         self._logged_bolus_totals = np.zeros(_init_len)
         self._events = EventLog()
+        self._pump_kernel_cache = None
         self._log_rng = np.random.default_rng([CARB_LOG_SEED_STREAM, seed])
         self._smoothed_insulin_for_hgo = 0.0
 
@@ -1341,21 +1412,141 @@ class T1DMSimulator:
             else:
                 self._logged_carb_totals[start_idx:end] += logged
 
+    def _inject_logged_carb(self, logged: np.ndarray, start_idx: int, event: dict) -> None:
+        """Log a carb entry with no glucose behind it: a wizard entry stamped at the bolus."""
+        self._events.add(start_idx, 'carb', **event)
+        end = start_idx + len(logged)
+        self._ensure_totals_length(end)
+        self._logged_carb_totals[start_idx:end] += logged
+
     def _logged_carb(self, grams: float, gi: float,
-                     logged_grams: float | None = None) -> tuple:
+                     logged_grams: float | None = None, log_prob: float = 1.0) -> tuple:
         """The curve and EventLog row the patient logs for a carb event.
-        Grams are ``logged_grams`` (a meal's own carb count) or a fresh guess; the GI
-        is guessed around the truth. ``(None, None)`` when the guess is 0 g.
+        Grams are ``logged_grams`` (a meal's own carb count) or a fresh guess, rounded the
+        patient's way; the GI is guessed around the truth. ``(None, None)`` when the guess
+        rounds to 0 g or the patient, with chance ``1 - log_prob``, writes nothing down.
         """
         p = self.patient
         g = logged_grams if logged_grams is not None else grams * max(
-            0.0, 1.0 + self._log_rng.normal(CARB_COUNT_UNDERBOLUS_BIAS,
-                                            p.carb_count_error_sigma))
+            0.0, 1.0 + self._log_rng.normal(carb_count_bias(grams), p.carb_count_error_sigma))
         gi_guess = float(np.clip(gi + self._log_rng.normal(0.0, p.gi_guess_sigma), 0.0, 100.0))
+        if log_prob < 1.0 and self._log_rng.random() >= log_prob:
+            return None, None
+        g = self._round_carbs(g)
         if g <= 0.0:
             return None, None
         return (gamma_curve(float(g), *gi_gamma_params(gi_guess)),
                 {'dose': float(g), 'gi': gi_guess})
+
+    def _round_carbs(self, grams: float) -> float:
+        step = self.patient.carb_log_round_g
+        return float(np.round(grams / step) * step)
+
+    def _round_dose(self, units: float, step: float | None = None) -> float:
+        step = self.patient.dose_step_u if step is None else step
+        return float(np.round(units / step) * step)
+
+    def _logged_iob(self, idx: int) -> float:
+        """Bolus insulin on board as the patient's record (or pump) knows it."""
+        return float(np.sum(self._logged_bolus_totals[idx:])) if idx < len(
+            self._logged_bolus_totals) else 0.0
+
+    def _post_hypo_factor(self, idx: int) -> float:
+        """Basal multiplier from the post-hypo stand-down envelopes; prunes expired ones."""
+        s = self.state
+        if not s.post_hypo_basal_suspend_windows:
+            return 1.0
+        not_suspended = 1.0
+        still_active = []
+        for start, until in s.post_hypo_basal_suspend_windows:
+            if idx >= until:
+                continue
+            still_active.append((start, until))
+            if idx < start:
+                continue
+            not_suspended *= 1.0 - np.sin(np.pi * (idx - start) / (until - start)) ** 2
+        s.post_hypo_basal_suspend_windows = still_active
+        return 1.0 - (1.0 - not_suspended) * (1.0 - POST_HYPO_BASAL_SUSPEND_FACTOR)
+
+    def _pump_temp_factor(self, idx: int) -> float:
+        """The rate multiplier a pump delivers this step: manual stand-down, suspend or AID."""
+        p, s = self.patient, self.state
+        if p.modality == "aid":
+            hist = s.bg_obs_history
+            trend = (hist[-1] - hist[-4]) / 3.0 if len(hist) >= 4 else 0.0
+            pred = s.bg_observed + trend * AID_PREDICTION_STEPS
+            if pred < AID_SUSPEND_BELOW:
+                return 0.0
+            interval = AID_AUTOBOLUS_INTERVAL_MIN / DT_MINUTES
+            if pred > AID_AUTOBOLUS_ABOVE and idx - s.aid_last_autobolus_idx >= interval:
+                dose = self._round_dose(AID_AUTOBOLUS_FRACTION * (
+                    (pred - AID_TARGET) / p.correction_factor - self._logged_iob(idx)))
+                if dose > 0.0:
+                    b = self._bolus_curve(dose, s.pump_site_q, label='Auto')
+                    self.inject_curve(b['curve'], idx, 'bolus', b['label'],
+                                      event=b['event'], logged=b['logged'])
+                    s.aid_last_autobolus_idx = idx
+            return float(np.clip(1.0 + (pred - AID_TARGET) / AID_ERROR_FOR_DOUBLE,
+                                 0.0, AID_MAX_TEMP_FACTOR))
+        if p.pump_low_suspend:
+            since = s.pump_suspended_since_idx
+            if since < 0 and s.bg_observed < p.hypo_threshold:
+                s.pump_suspended_since_idx = idx
+            elif since >= 0 and (s.bg_observed > p.hypo_threshold + LOW_SUSPEND_RESUME_MARGIN
+                                 or idx - since >= LOW_SUSPEND_MAX_MIN / DT_MINUTES):
+                s.pump_suspended_since_idx = -1
+            if s.pump_suspended_since_idx >= 0:
+                return 0.0
+        return self._post_hypo_factor(idx)
+
+    def _pump_step(self, idx: int) -> None:
+        """Deliver this step's pump basal; controllers adjust it only with behaviour on."""
+        p, s = self.patient, self.state
+        if idx >= s.pump_site_until_idx:
+            raw = self._site_quality(p.lifestyle_consistency)
+            s.pump_site_q = 1.0 + (raw - 1.0) * PUMP_SITE_QUALITY_DAMPING
+            s.pump_site_until_idx = idx + int(PUMP_SITE_CHANGE_DAYS * STEPS_PER_DAY)
+        hour = int((idx * DT_MINUTES / 60.0) % 24.0)
+        rate = p.basal_dose / 24.0 * p.pump_basal_shape[hour] * s.pump_day_factor
+        s.pump_temp_factor = self._pump_temp_factor(idx) if self.behaviour_enabled else 1.0
+        amount = rate * DT_MINUTES / 60.0 * s.pump_temp_factor
+        if amount <= 0.0:
+            return
+        kernel, peak, dur = self._pump_kernel()
+        self.inject_curve(kernel * (amount * s.pump_site_q), idx, 'basal',
+                          event={'dose': float(amount), 'peak_min': peak, 'dur_h': dur},
+                          logged=kernel * amount)
+
+    def _inject_correction(self, intended: float, idx: int, label: str) -> None:
+        p = self.patient
+        site_q = (self._site_quality(p.lifestyle_consistency) if p.modality == "mdi"
+                  else self.state.pump_site_q)
+        b = self._bolus_curve(intended, site_q, label=label)
+        self.inject_curve(b['curve'], idx, 'bolus', b['label'], event=b['event'],
+                          logged=b['logged'])
+
+    def _bolus_curve(self, intended: float, site_q: float, k_mult: float = 1.0,
+                     theta_mult: float = 1.0, label: str = 'Bolus') -> dict:
+        """Delivered curve, logged curve and event row for an ``intended`` bolus."""
+        p = self.patient
+        k, theta, duration = bolus_pk_for_dose(
+            intended, p.bolus_gamma_k, p.bolus_gamma_theta, p.bolus_dia_base_hours)
+        k, theta = max(1.5, k * k_mult), max(5.0, theta * theta_mult)
+        delivered = intended * site_q
+        curve = gamma_curve(delivered, k, theta, duration)
+        return {'curve': curve, 'logged': curve / site_q, 'label': f'{label} {delivered:.2f}U',
+                'event': {'dose': float(intended), 'peak_min': gamma_peak_min(k, theta),
+                          'dur_h': duration / 60.0}}
+
+    def _pump_kernel(self) -> tuple:
+        """Unit slot curve of the pump's rapid analogue (SPEC §5) and its peak and duration."""
+        if self._pump_kernel_cache is None:
+            p = self.patient
+            k, theta, duration = bolus_pk_for_dose(
+                0.0, p.bolus_gamma_k, p.bolus_gamma_theta, p.bolus_dia_base_hours)
+            self._pump_kernel_cache = (gamma_curve(1.0, k, theta, duration),
+                                       gamma_peak_min(k, theta), duration / 60.0)
+        return self._pump_kernel_cache
 
     def inject_bolus(self, intended_units: float, analogue: str, site_factor: float,
                      start_idx: int | None = None) -> None:
@@ -1601,25 +1792,25 @@ class T1DMSimulator:
         basal_interval_steps = max(1, int(p.basal_dose_interval_hours * 60 / DT_MINUTES))
         per_dose_factor = p.basal_dose_interval_hours / 24.0
 
-        if s.next_basal_due_idx < 0:
-            # First-ever basal — anchor at today's wake_idx (un-jittered;
-            # the per-iteration jitter below adds the ±30 min noise).
-            s.next_basal_due_idx = wake_idx
+        if p.modality != "mdi":
+            s.pump_day_factor = s.basal_dose_drift * basal_adjustment
+        elif s.next_basal_due_idx < 0:
+            anchor = (sleep_idx - int(30 / DT_MINUTES) if p.basal_bedtime
+                      else wake_idx + int(30 / DT_MINUTES))
+            s.next_basal_due_idx = anchor
 
-        while s.next_basal_due_idx < day_end_idx:
-            jitter_steps = int(self.rng.normal(0, 30) / DT_MINUTES)
+        while p.modality == "mdi" and s.next_basal_due_idx < day_end_idx:
+            jitter_steps = int(self.rng.normal(0, p.basal_jitter_min) / DT_MINUTES)
             dose_idx = max(self.state.current_idx, s.next_basal_due_idx + jitter_steps)
 
             if self.rng.random() > p.basal_miss_prob:
-                # Administer basal — multiplied by injection-site quality
                 dose_noise = 1.0 + self.rng.normal(0, BASAL_DOSE_COMPETENCE_NOISE * (1.2 - eff_s3))
-                # Contract site-quality deviation toward 1.0: long-acting basal
-                # sites are more absorption-consistent than rapid-acting sites.
                 raw_site_q = self._site_quality(eff_s4)
                 site_q = 1.0 + (raw_site_q - 1.0) * BASAL_SITE_QUALITY_DAMPING
-                actual_dose = max(0.5, p.basal_dose * per_dose_factor
-                                  * s.basal_dose_drift * dose_noise
-                                  * basal_adjustment * site_q)
+                intended = max(MDI_BASAL_DOSE_STEP_U, self._round_dose(
+                    p.basal_dose * per_dose_factor * s.basal_dose_drift * dose_noise
+                    * basal_adjustment, MDI_BASAL_DOSE_STEP_U))
+                actual_dose = intended * site_q
                 duration = p.basal_duration_hours * 60
                 curve = basal_curve(float(actual_dose), duration,
                                     ka_per_hour=p.basal_ka, ke_per_hour=p.basal_ke)
@@ -1628,14 +1819,13 @@ class T1DMSimulator:
                     'logged': curve / site_q,
                     'label': (f'Basal {actual_dose:.1f}U '
                               f'{p.basal_type} ({p.basal_duration_hours:.0f}h)'),
-                    'event': {'dose': float(actual_dose / site_q),
+                    'event': {'dose': float(intended),
                               'peak_min': bateman_peak_min(p.basal_ka, p.basal_ke),
                               'dur_h': p.basal_duration_hours},
                 }))
 
-            # Advance whether or not the injection was missed — the patient
-            # still intended to inject at this once-daily slot.
-            s.next_basal_due_idx = dose_idx + basal_interval_steps
+            # The habitual slot advances, missed or not; jitter never accumulates into it.
+            s.next_basal_due_idx += basal_interval_steps
 
         # --- Meals ---
         if s.is_rare_event_day:
@@ -1650,12 +1840,15 @@ class T1DMSimulator:
             extra = self.rng.poisson(extra_lambda)
             n_meals = MEALS_BASE + extra
 
+        awake_h = (sleep_idx - wake_idx) * DT_MINUTES / 60.0
+        snack_lo = EXTRA_SNACK_WAKE_MARGIN_H
+        snack_hi = max(snack_lo + 0.5, awake_h - EXTRA_SNACK_WAKE_MARGIN_H)
         for i in range(n_meals):
             if i < len(MEAL_TIME_OFFSETS_HOURS):
                 offset = MEAL_TIME_OFFSETS_HOURS[i]
                 carb_mean = MEAL_CARB_MEANS[i]
             else:
-                offset = self.rng.uniform(1, 14)
+                offset = self.rng.uniform(snack_lo, snack_hi)
                 carb_mean = SNACK_CARB_MEAN
 
             # Meal timing jitter: poor dietary discipline adds variance
@@ -1672,7 +1865,7 @@ class T1DMSimulator:
             discipline_factor = 1.0 - MEAL_CARB_DISCIPLINE_SCALE * eff_s1
             weekend_factor = 1.0
             if is_special_day:
-                weekend_factor = 1.0 + self.rng.uniform(0, WEEKEND_CARB_INCREASE_FRACTION)
+                weekend_factor = 1.0 + WEEKEND_CARB_INCREASE_FRACTION * self.rng.random()
             discipline_carb_sigma = (MEAL_CARB_SIGMA * (1.0 + 0.5 * (1.0 - eff_s1))
                                      * p.meal_appetite)
             carb_amount = max(0.0, self.rng.normal(
@@ -1689,7 +1882,6 @@ class T1DMSimulator:
                 'curve': gamma_curve(carb_amount, k, theta, duration),
                 'label': f'Meal {carb_amount:.0f}g GI {gi:.0f}',
             }
-            self._pending_events.append((meal_idx, 'carb', meal))
 
             # Delayed-meal HGO rebound: large meals trigger a positive HGO bump
             # 3.5-5.5h later from delayed gluconeogenesis (amino acids) and cortisol
@@ -1704,48 +1896,56 @@ class T1DMSimulator:
                 rebound_end = rebound_start + int(duration_h * 60 / DT_MINUTES)
                 s.meal_hgo_effects.append((rebound_start, rebound_end, magnitude))
 
-            # --- Bolus for this meal ---
-            carb_estimate = max(0, carb_amount * (1 + self.rng.normal(
-                CARB_COUNT_UNDERBOLUS_BIAS, p.carb_count_error_sigma)))
-            # The log and the bolus agree: both read this same carb count.
-            meal['logged'], meal['event'] = self._logged_carb(
-                carb_amount, gi, logged_grams=float(carb_estimate))
-
-            # Real pump users bolus for almost everything they eat, including
-            # snacks. Skip-prob caps at ~10% for the lowest-skill snackers,
-            # and a small main-meal skip rate (~MEAL_BOLUS_SKIP_BASE_PROB) so
-            # low-skill patients miss the occasional main-meal bolus too.
-            # The main-meal skips are also a source of decorrelating shocks
-            # that knock down mid-range BG autocorrelation.
+            # --- Bolus for this meal; the log and the bolus read the same carb count ---
+            carb_estimate = self._round_carbs(max(0.0, carb_amount * (1 + self.rng.normal(
+                carb_count_bias(carb_amount), p.carb_count_error_sigma))))
             if i == AFTERNOON_SNACK_SLOT:
                 bolus_skip_prob = AFTERNOON_SNACK_BOLUS_SKIP_BASE * (1 - 0.5 * eff_s3)
             elif i >= MEALS_BASE:
                 bolus_skip_prob = 0.1 * (1 - eff_s3)
             else:
                 bolus_skip_prob = MEAL_BOLUS_SKIP_BASE_PROB * (1 - eff_s3)
-
+            intended = 0.0
             if self.rng.random() > bolus_skip_prob and carb_estimate > 0:
-                intended_dose = carb_estimate / p.icr
-                bolus_timing_offset = self.rng.normal(p.bolus_timing_mean, p.bolus_timing_sigma)
-                bolus_idx = max(self.state.current_idx, meal_idx + int(bolus_timing_offset / DT_MINUTES))
+                intended = self._round_dose(carb_estimate / p.icr)
 
-                # PK shape is determined by the intended dose; site quality
-                # only modulates the absorbed amount.
-                base_k, base_theta, bolus_duration = bolus_pk_for_dose(
-                    intended_dose, p.bolus_gamma_k, p.bolus_gamma_theta,
-                    p.bolus_dia_base_hours)
-                bolus_k = base_k * (1 + self.rng.normal(0, 0.05))
-                bolus_theta = base_theta * (1 + self.rng.normal(0, 0.05))
-                delivered_dose = intended_dose * self._site_quality(eff_s4)
-                bolus_k, bolus_theta = max(1.5, bolus_k), max(5.0, bolus_theta)
-                bolus_curve = gamma_curve(delivered_dose, bolus_k, bolus_theta, bolus_duration)
-                self._pending_events.append((bolus_idx, 'bolus', {
-                    'curve': bolus_curve, 'label': f'Bolus {delivered_dose:.1f}U',
-                    'logged': bolus_curve * (intended_dose / delivered_dose),
-                    'event': {'dose': float(intended_dose),
-                              'peak_min': gamma_peak_min(bolus_k, bolus_theta),
-                              'dur_h': bolus_duration / 60.0},
-                }))
+            if intended <= 0.0:
+                meal['logged'], meal['event'] = self._logged_carb(
+                    carb_amount, gi, logged_grams=carb_estimate, log_prob=p.unbolused_log_prob)
+                self._pending_events.append((meal_idx, 'carb', meal))
+                continue
+
+            bolus_timing_offset = self.rng.normal(p.bolus_timing_mean, p.bolus_timing_sigma)
+            bolus_idx = max(self.state.current_idx,
+                            meal_idx + int(bolus_timing_offset / DT_MINUTES))
+            logged, logged_event = self._logged_carb(carb_amount, gi, logged_grams=carb_estimate,
+                                                     log_prob=p.bolused_log_prob)
+            if p.modality == "mdi":
+                meal['logged'], meal['event'] = logged, logged_event
+            elif logged is not None:
+                # A pump's wizard takes the carb count when the bolus is dosed.
+                self._pending_events.append(
+                    (bolus_idx, 'carb_log', {'curve': logged, 'event': logged_event}))
+            self._pending_events.append((meal_idx, 'carb', meal))
+
+            k_mult = 1 + self.rng.normal(0, 0.05)
+            theta_mult = 1 + self.rng.normal(0, 0.05)
+            site_q = self._site_quality(eff_s4) if p.modality == "mdi" else s.pump_site_q
+            bolus = self._bolus_curve(intended, site_q, k_mult, theta_mult)
+            bolus.update(intended=intended, k_mult=k_mult, theta_mult=theta_mult,
+                         site_q=site_q, wizard=p.modality != "mdi")
+            self._pending_events.append((bolus_idx, 'bolus', bolus))
+
+            if self.rng.random() < p.topup_prob:
+                topup_idx = bolus_idx + int(self.rng.uniform(*TOPUP_SNACK_DELAY_MIN) / DT_MINUTES)
+                grams = max(TOPUP_SNACK_G_MIN, self.rng.normal(
+                    TOPUP_SNACK_G_MEAN, TOPUP_SNACK_G_SIGMA) * p.meal_appetite)
+                topup_gi = float(np.clip(self.rng.normal(p.meal_gi_mean, MEAL_GI_SIGMA), 0.0, 100.0))
+                topup = {'curve': gamma_curve(grams, *gi_gamma_params(topup_gi)),
+                         'label': f'Top-up {grams:.0f}g'}
+                topup['logged'], topup['event'] = self._logged_carb(
+                    grams, topup_gi, log_prob=p.unbolused_log_prob)
+                self._pending_events.append((topup_idx, 'carb', topup))
 
         # --- Alcohol event (suppresses HGO, causing delayed lows) ---
         if is_special_day:
@@ -1954,6 +2154,8 @@ class T1DMSimulator:
         # The low side is the per-patient hypo_threshold; skill only pulls the high side in.
         eff_low_thresh = p.hypo_threshold
         eff_high_thresh = BG_HIGH_THRESHOLD - 25.0 * skill_avg
+        if p.modality == "aid":
+            eff_high_thresh += AID_MANUAL_CORRECTION_LIFT
 
         # --- Handle hypoglycemia ---
         if s.bg_observed < eff_low_thresh:
@@ -1989,7 +2191,8 @@ class T1DMSimulator:
 
             # Hypo correction uses fast-acting carbs (glucose tablets / juice)
             curve = gamma_curve(correction_grams, *gi_gamma_params(RESCUE_CARB_GI))
-            logged, logged_event = self._logged_carb(correction_grams, RESCUE_CARB_GI)
+            logged, logged_event = self._logged_carb(correction_grams, RESCUE_CARB_GI,
+                                                     log_prob=p.rescue_log_prob)
             self.inject_curve(curve, time_idx, 'correction_carb',
                               f'Hypo correction {correction_grams:.0f}g',
                               event=logged_event, logged=logged)
@@ -2005,7 +2208,8 @@ class T1DMSimulator:
             if skill_avg > HYPO_FOLLOWUP_SKILL_THRESHOLD:
                 followup_grams = correction_grams * HYPO_FOLLOWUP_FRACTION
                 followup_curve = gamma_curve(followup_grams, *gi_gamma_params(HYPO_FOLLOWUP_GI))
-                logged, logged_event = self._logged_carb(followup_grams, HYPO_FOLLOWUP_GI)
+                logged, logged_event = self._logged_carb(followup_grams, HYPO_FOLLOWUP_GI,
+                                                         log_prob=p.rescue_log_prob)
                 self.inject_curve(followup_curve, time_idx, 'correction_carb',
                                   f'Hypo followup {followup_grams:.0f}g slow',
                                   event=logged_event, logged=logged)
@@ -2047,7 +2251,8 @@ class T1DMSimulator:
                 # plus a skill-scaled bonus up to 30%. Without the baseline floor, low-skill
                 # patients stacked corrections and crashed (TBR ~10% against OhioT1DM's ~3%).
                 iob_equiv_bg_drop = iob * p.correction_factor
-                iob_consideration = iob_equiv_bg_drop * (0.7 + 0.3 * p.dosing_competence)
+                iob_awareness = 1.0 if p.modality != "mdi" else 0.7 + 0.3 * p.dosing_competence
+                iob_consideration = iob_equiv_bg_drop * iob_awareness
                 adjusted_excess = max(0.0, (s.bg_observed - BG_TARGET) - iob_consideration)
                 # Only correct when there is genuine excess above the IOB-aware
                 # target. Skilled patients have eff_high_thresh dip below BG_TARGET
@@ -2065,18 +2270,10 @@ class T1DMSimulator:
                             rage_mult = self.rng.uniform(RAGE_BOLUS_MULTIPLIER_MIN, RAGE_BOLUS_MULTIPLIER_MAX)
                             correction_dose *= rage_mult
 
-                    base_k, base_theta, corr_duration = bolus_pk_for_dose(
-                        correction_dose, p.bolus_gamma_k, p.bolus_gamma_theta,
-                        p.bolus_dia_base_hours)
-                    delivered_dose = correction_dose * self._site_quality(p.lifestyle_consistency)
-                    bolus_curve = gamma_curve(delivered_dose, base_k, base_theta, corr_duration)
-                    self.inject_curve(bolus_curve, time_idx, 'bolus',
-                                      f'Correction {delivered_dose:.1f}U',
-                                      event={'dose': float(correction_dose),
-                                             'peak_min': gamma_peak_min(base_k, base_theta),
-                                             'dur_h': corr_duration / 60.0},
-                                      logged=bolus_curve * (correction_dose / delivered_dose))
-                    s.last_correction_idx = time_idx
+                    correction_dose = self._round_dose(correction_dose)
+                    if correction_dose > 0.0:
+                        self._inject_correction(correction_dose, time_idx, 'Correction')
+                        s.last_correction_idx = time_idx
 
         # --- Trend-based anticipatory corrections ---
         elif len(s.bg_obs_history) >= TREND_CORRECTION_WINDOW_STEPS:
@@ -2093,19 +2290,11 @@ class T1DMSimulator:
                         s.bg_observed <= eff_high_thresh):
                     if self.rng.random() < p.attentiveness:
                         projected_rise = trend * TREND_CORRECTION_WINDOW_STEPS * 2
-                        correction_dose = max(0.5, projected_rise * p.attentiveness / p.correction_factor)
-                        base_k, base_theta, corr_duration = bolus_pk_for_dose(
-                            correction_dose, p.bolus_gamma_k, p.bolus_gamma_theta,
-                            p.bolus_dia_base_hours)
-                        delivered_dose = correction_dose * self._site_quality(p.lifestyle_consistency)
-                        bolus_curve = gamma_curve(delivered_dose, base_k, base_theta, corr_duration)
-                        self.inject_curve(bolus_curve, time_idx, 'bolus',
-                                          f'Trend corr {delivered_dose:.1f}U',
-                                          event={'dose': float(correction_dose),
-                                                 'peak_min': gamma_peak_min(base_k, base_theta),
-                                                 'dur_h': corr_duration / 60.0},
-                                          logged=bolus_curve * (correction_dose / delivered_dose))
-                        s.last_correction_idx = time_idx
+                        correction_dose = self._round_dose(max(
+                            0.5, projected_rise * p.attentiveness / p.correction_factor))
+                        if correction_dose > 0.0:
+                            self._inject_correction(correction_dose, time_idx, 'Trend corr')
+                            s.last_correction_idx = time_idx
 
                 elif (trend < TREND_LOW_RATE_THRESHOLD and
                           s.bg_observed < TREND_LOW_BG_MAX and
@@ -2123,7 +2312,7 @@ class T1DMSimulator:
                         # Pre-emptive low correction uses fast-acting carbs
                         curve = gamma_curve(correction_grams, *gi_gamma_params(RESCUE_CARB_GI))
                         logged, logged_event = self._logged_carb(
-                            correction_grams, RESCUE_CARB_GI)
+                            correction_grams, RESCUE_CARB_GI, log_prob=p.unbolused_log_prob)
                         self.inject_curve(curve, time_idx, 'correction_carb',
                                           f'Trend corr {correction_grams:.0f}g',
                                           event=logged_event, logged=logged)
@@ -2154,32 +2343,51 @@ class T1DMSimulator:
         while (self.behaviour_enabled and self._pending_events
                and self._pending_events[0][0] <= idx):
             event_time, event_type, event_data = self._pending_events.pop(0)
+            if event_type == 'carb_log':
+                self._inject_logged_carb(event_data['curve'], event_time, event_data['event'])
+                continue
+            if event_type == 'bolus' and event_data.get('wizard'):
+                # The wizard adds a correction for the reading, net of insulin on board.
+                extra = max(0.0, (s.bg_observed - BG_TARGET) / p.correction_factor
+                            - self._logged_iob(idx))
+                intended = self._round_dose(event_data['intended'] + extra)
+                event_data = event_data | self._bolus_curve(
+                    intended, s.pump_site_q, event_data['k_mult'], event_data['theta_mult'])
+                event_data['intended'], event_data['site_q'] = intended, s.pump_site_q
             curve = event_data['curve']
             label = event_data.get('label', '')
             event = event_data.get('event')
             logged = event_data.get('logged')
 
-            # BG-aware meal-bolus gating. A scheduled pre-bolus is the dominant
-            # sawtooth driver: patient corrects a hypo, climbs briefly above 70,
-            # the meal pre-bolus fires anyway, BG dives again. Real T1Ds glance
-            # at the CGM and skip / reduce when low.
+            # A patient glances at the CGM before a meal bolus: skip it when low, cut it near low.
             if event_type == 'bolus':
                 check_prob = BOLUS_BG_CHECK_BASE_PROB + 0.05 * p.attentiveness
                 if self.rng.random() < check_prob:
                     bg = s.bg_observed
                     if bg < p.hypo_threshold:
-                        continue  # treat hypo first — meal carbs alone
+                        continue
                     elif bg < p.hypo_threshold + BOLUS_REDUCE_MARGIN:
                         scale = BOLUS_REDUCE_FACTOR_BASE + 0.3 * p.dosing_competence
-                        curve = curve * scale
-                        if logged is not None:
-                            logged = logged * scale
+                        if 'intended' in event_data:
+                            reduced = self._round_dose(event_data['intended'] * scale)
+                            if reduced <= 0.0:
+                                continue
+                            rb = self._bolus_curve(reduced, event_data['site_q'],
+                                                   event_data['k_mult'], event_data['theta_mult'])
+                            curve, logged, event = rb['curve'], rb['logged'], rb['event']
+                        else:
+                            curve = curve * scale
+                            if logged is not None:
+                                logged = logged * scale
+                            if event is not None:
+                                event = event | {'dose': event['dose'] * scale}
                         label = f"{label} (low-BG reduced ×{scale:.2f})"
-                        if event is not None:
-                            event = event | {'dose': event['dose'] * scale}
 
             self.inject_curve(curve, event_time, event_type, label=label, event=event,
                               logged=logged)
+
+        if p.modality != "mdi":
+            self._pump_step(idx)
 
         # --- Read per-step contributions from pre-computed accumulation arrays (O(1)) ---
         total_carb = float(self._carb_totals[idx]) if idx < len(self._carb_totals) else 0.0
@@ -2187,25 +2395,9 @@ class T1DMSimulator:
                        if idx < len(self._logged_carb_totals) else 0.0)
         basal_step = float(self._basal_totals[idx]) if idx < len(self._basal_totals) else 0.0
         bolus_step = float(self._bolus_totals[idx]) if idx < len(self._bolus_totals) else 0.0
-        # Post-hypo basal stand-down (set by _check_cgm_and_correct after any
-        # hypo correction). Represents pump suspend / next-basal skip behavior.
-        # Each correction queues a sin² envelope over the suspend window.
-        # Overlapping envelopes combine as 1 - prod(1 - envelope): smooth where two
-        # cross, unlike a maximum, and never deeper than POST_HYPO_BASAL_SUSPEND_FACTOR.
-        if s.post_hypo_basal_suspend_windows:
-            not_suspended = 1.0
-            still_active = []
-            for start, until in s.post_hypo_basal_suspend_windows:
-                if idx >= until:
-                    continue  # expired — drop it
-                still_active.append((start, until))
-                if idx < start:
-                    continue
-                total = until - start
-                envelope = np.sin(np.pi * (idx - start) / total) ** 2
-                not_suspended *= 1.0 - envelope
-            s.post_hypo_basal_suspend_windows = still_active
-            basal_step *= 1.0 - (1.0 - not_suspended) * (1.0 - POST_HYPO_BASAL_SUSPEND_FACTOR)
+        # MDI post-hypo stand-down scales the long-acting action; a pump cuts its delivery.
+        if p.modality == "mdi":
+            basal_step *= self._post_hypo_factor(idx)
         total_insulin = basal_step + bolus_step
         logged_basal = (float(self._logged_basal_totals[idx])
                         if idx < len(self._logged_basal_totals) else 0.0)

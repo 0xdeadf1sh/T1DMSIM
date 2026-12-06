@@ -8,6 +8,7 @@ import json
 import os
 import sys
 
+import numpy as np
 import pytest
 
 pytest.importorskip("blosc2")  # cache_simulator imports blosc2
@@ -47,7 +48,11 @@ def test_meta_carries_flat_compat_keys(tmp_path):
     assert meta['patient_uniform_sample_prob'] == 0.0
     assert meta['dt_minutes'] == 5
     assert tuple(meta['channels']) == cs.CHANNEL_NAMES
-    assert meta['cache_format'] == 'blosc2-ndarray-v3'
+    assert meta['cache_format'] == 'blosc2-ndarray-v4'
+    assert meta['modality_mdi_fraction'] == cs.simulator.MODALITY_MDI_FRACTION
+    modality = np.load(os.path.join(out_dir, cs.MODALITY_FILE))
+    assert modality.shape == (6,) and modality.dtype == np.int8
+    assert set(modality.tolist()) <= set(cs.MODALITY_CODES.values())
 
     # The context alone is n_timesteps; the tails are their own arrays.
     assert meta['context_steps'] == 666

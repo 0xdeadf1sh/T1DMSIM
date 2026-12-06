@@ -31,6 +31,7 @@ def test_gram_guess_ratio_matches_the_patients_carb_count_sigma():
     sim = T1DMSimulator(seed=5)
     sim.patient.carb_count_error_sigma = 0.25
     sim.patient.gi_guess_sigma = 10.0
+    sim.patient.carb_log_round_g = 0.01  # rounding to 5 or 10 g would add its own spread
     draws = [sim._logged_carb(20.0, 50.0)[1] for _ in range(40000)]
     ratios = np.array([(e['dose'] if e else 0.0) / 20.0 for e in draws])
     assert ratios.mean() == pytest.approx(1.0 + CARB_COUNT_UNDERBOLUS_BIAS, abs=0.01)
@@ -89,7 +90,7 @@ def test_logged_curve_sums_to_the_guess_at_the_true_onset():
 class _NoLog(T1DMSimulator):
     """A patient who logs nothing at all."""
 
-    def _logged_carb(self, grams, gi, logged_grams=None):
+    def _logged_carb(self, grams, gi, logged_grams=None, log_prob=1.0):
         return None, None
 
 
@@ -132,9 +133,16 @@ def test_bg_is_identical_when_the_log_stream_changes():
     assert base['total_carb'].sum() > 0.0
 
 
+class _LogsEverything(T1DMSimulator):
+    """A patient who writes every carb event down; the guess alone separates log and truth."""
+
+    def _logged_carb(self, grams, gi, logged_grams=None, log_prob=1.0):
+        return super()._logged_carb(grams, gi, logged_grams)
+
+
 def test_logged_carbs_differ_from_the_truth_but_track_it():
     for seed in (0, 3, 11):
-        d = _run(seed, steps=20 * STEPS_PER_DAY)
+        d = _run(seed, steps=20 * STEPS_PER_DAY, cls=_LogsEverything)
         true, logged = d['total_carb_true'].sum(), d['total_carb'].sum()
         assert logged > 0.0 and not np.array_equal(d['total_carb'], d['total_carb_true'])
         assert logged == pytest.approx(true, rel=0.35)
@@ -146,16 +154,16 @@ def test_meal_log_equals_the_carb_count_behind_its_bolus():
         sim = T1DMSimulator(seed=seed)
         sim._pending_events = []
         sim._site_quality = lambda s4: 1.0  # isolate the dose from site-absorption noise
+        sim.patient.bolused_log_prob = 1.0
         sim._generate_day_events()
         icr = sim.patient.icr
         meals = [d['event']['dose'] for _, t, d in sim._pending_events
-                 if t == 'carb' and d.get('event') is not None]
-        boluses = [d['event']['dose'] * icr for _, t, d in sim._pending_events
-                   if t == 'bolus']
+                 if t in ('carb', 'carb_log') and d.get('event') is not None]
+        boluses = [d['event']['dose'] for _, t, d in sim._pending_events if t == 'bolus']
         assert meals and boluses
         for b in boluses:
-            assert any(abs(b - m) <= 1e-9 * max(1.0, m) for m in meals), (
-                f'seed={seed}: bolus for {b:.6f} g has no matching logged meal {meals}')
+            assert any(abs(b - sim._round_dose(m / icr)) <= 1e-9 for m in meals), (
+                f'seed={seed}: bolus {b:.2f} U matches no logged meal {meals} at ICR {icr:.1f}')
 
 
 def test_cache_channel_carries_the_logged_carbs():

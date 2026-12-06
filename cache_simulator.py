@@ -1,6 +1,6 @@
 """Pre-generate a pool of post-warmup simulator trajectories to disk.
 
-One .b2nd per context and tail channel, plus icr.npy, skills.npy, the two stats files, a
+One .b2nd per context and tail channel, plus icr.npy, skills.npy, modality.npy, the stats, a
 meta.json sentinel and a DATASET.md render. Row geometry is SPEC/cache.md: a row whose
 CONTEXT touches a BG rail is re-seeded, --hypo-oversample biases a fixed fraction."""
 
@@ -28,9 +28,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import blosc2
 
+import simulator
 from simulator import (BG_CLAMP_MIN, BG_CLAMP_MAX, BOLUS_VARIANTS, DT_MINUTES,
-                       EVENT_CHANNELS, SIMULATOR_WARMUP_HOURS, STEPS_PER_DAY,
-                       T1DMSimulator)
+                       EVENT_CHANNELS, MODALITY_CODES, SIMULATOR_WARMUP_HOURS,
+                       STEPS_PER_DAY, T1DMSimulator)
 
 
 # ============================================================================
@@ -105,6 +106,7 @@ BOLUS_ANALOGUES = tuple(sorted(BOLUS_VARIANTS))
 SKILL_NAMES = ('dietary_discipline', 'attentiveness', 'dosing_competence',
                'lifestyle_consistency')
 SKILLS_FILE = 'skills.npy'
+MODALITY_FILE = 'modality.npy'  # int8 per row, simulator.MODALITY_CODES
 
 # Minutes after the boundary at which DATASET.md reports each arm's mean BG.
 TAIL_REPORT_OFFSETS_MIN = (30, 60, 90, 120)
@@ -114,7 +116,7 @@ TAIL_REPORT_OFFSETS_MIN = (30, 60, 90, 120)
 # CACHE / COMPRESSION PARAMETERS
 # ============================================================================
 
-CACHE_FORMAT_VERSION = 'blosc2-ndarray-v3'
+CACHE_FORMAT_VERSION = 'blosc2-ndarray-v4'
 DEFAULT_ROWS_PER_CHUNK = 32
 DEFAULT_ZSTD_CLEVEL = 5
 # blosc2 chunks must fit a signed 32-bit byte count (the C-extension ceiling).
@@ -486,6 +488,7 @@ def simulate_to_boundary(
     stats: dict[str, Any] = {
         'icr': float(p.icr),
         'skills': np.array([getattr(p, n) for n in SKILL_NAMES], dtype=np.float32),
+        'modality': MODALITY_CODES[p.modality],
         'warmup_offset': draws.warmup_offset,
         'sum_carb': float(carb.sum(dtype=np.float64)),
         'sum_insulin': float(ins.sum(dtype=np.float64)),
@@ -964,6 +967,7 @@ def _finalize_report(
         'tail_steps': params['tail_steps'],
         'tail_arms': params['tail_arms'],
         'tail_channels': params['tail_channels'],
+        'modality_mdi_fraction': params['modality_mdi_fraction'],
         'corpus': {
             'n_patients': n,
             'n_timesteps': T,
@@ -1334,6 +1338,7 @@ def build_cache(
     acc = StatAccumulator()
     icr_arr = np.zeros(pool_size, dtype=np.float32)
     skills_arr = np.zeros((pool_size, len(SKILL_NAMES)), dtype=np.float32)
+    modality_arr = np.zeros(pool_size, dtype=np.int8)
     t0 = time.time()
 
     try:
@@ -1352,6 +1357,7 @@ def build_cache(
             acc.add(stats)
             icr_arr[stats['idx']] = stats['icr']
             skills_arr[stats['idx']] = stats['skills']
+            modality_arr[stats['idx']] = stats['modality']
             completed += 1
             if completed == 1 or completed % 100 == 0 or completed == pool_size:
                 elapsed = time.time() - t0
@@ -1400,7 +1406,8 @@ def build_cache(
             print(f'  (baseline comparison skipped: {baseline_stats} unavailable)', flush=True)
 
         side_bytes: dict[str, int] = {}
-        for fname, arr in (('icr.npy', icr_arr), (SKILLS_FILE, skills_arr)):
+        for fname, arr in (('icr.npy', icr_arr), (SKILLS_FILE, skills_arr),
+                           (MODALITY_FILE, modality_arr)):
             path = os.path.join(partial_dir, fname)
             np.save(path, arr)
             _fsync_file(path)
@@ -1430,6 +1437,7 @@ def build_cache(
             'tail_channels': list(tail_channel_names(events)),
             'skills': list(SKILL_NAMES),
             'cache_format': CACHE_FORMAT_VERSION,
+            'modality_mdi_fraction': float(simulator.MODALITY_MDI_FRACTION),
             'baseline_stats': baseline['source'] if baseline else None,
         }
         report = _finalize_report(acc, params, inventory, side_bytes, bg_dist, baseline)

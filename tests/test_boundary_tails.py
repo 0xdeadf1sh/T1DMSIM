@@ -50,8 +50,12 @@ def test_deepcopy_reproduces_the_simulator():
     assert xa == [sim.generate()['bg'] for _ in range(80)], 'the parent is untouched'
 
 
+def _seed_with(modality: str) -> int:
+    return next(s for s in range(100) if T1DMSimulator(seed=s).patient.modality == modality)
+
+
 def test_behaviour_off_generates_no_events_over_48h():
-    sim = T1DMSimulator(seed=5)
+    sim = T1DMSimulator(seed=_seed_with("mdi"))
     for _ in range(600):
         sim.generate()
     off = copy.deepcopy(sim)
@@ -63,6 +67,23 @@ def test_behaviour_off_generates_no_events_over_48h():
         assert all(s[c] == 0.0 for c in cs.EVENT_CHANNELS)
     assert len(off._pending_events) == n_pending, 'no pending event was activated'
     assert len(off.state.active_curves) <= n_curves, 'no curve was injected'
+
+
+@pytest.mark.parametrize("modality", ["sap", "aid"])
+def test_behaviour_off_pump_delivers_its_programmed_profile(modality):
+    sim = T1DMSimulator(seed=_seed_with(modality))
+    for _ in range(600):
+        sim.generate()
+    off = copy.deepcopy(sim)
+    off.behaviour_enabled = False
+    p = off.patient
+    for _ in range(2 * STEPS_PER_DAY):
+        idx = off.state.current_idx
+        s = off.generate()
+        hour = int((idx * 5 / 60.0) % 24)
+        programmed = p.basal_dose / 24.0 * p.pump_basal_shape[hour] * off.state.pump_day_factor
+        assert s['basal_u'] == pytest.approx(programmed * 5 / 60.0)
+        assert s['bolus_u'] == 0.0 and s['carb_g'] == 0.0
 
 
 def test_behaviour_off_carries_the_wake_window_across_midnight():
@@ -179,8 +200,10 @@ def test_tail_step_zero_carries_the_context_forward():
     """Doses from before the boundary keep absorbing; nothing is chopped."""
     cfg = _cfg(context_steps=576)
     found = False
-    for seed in range(12):
+    for seed in range(24):
         sim, ctx, dose = _boundary(cs._row_seed(seed, 0, 0), cfg)
+        if sim.patient.modality != "mdi":
+            continue  # a pump also delivers at tail step 0
         idx = sim.state.current_idx
         carried_ins = float(sim._logged_basal_totals[idx] + sim._logged_bolus_totals[idx])
         carried_carb = float(sim._logged_carb_totals[idx])
@@ -189,11 +212,12 @@ def test_tail_step_zero_carries_the_context_forward():
         assert tails['total_insulin'][0, 0] == pytest.approx(carried_ins, rel=1e-6)
         assert tails['total_carb'][0, 0] == pytest.approx(carried_carb, rel=1e-6)
         assert carried_ins > 0.0, 'basal is always on board'
-        assert carried_ins < 3.0 * float(ctx['total_insulin'][-1])
+        # A dose on the last context step is still rising; bound by the context's own peak.
+        assert carried_ins < 3.0 * float(ctx['total_insulin'].max())
         if ctx['total_carb'][-1] > 0.05:
             found = True
             assert carried_carb > 0.0
-            assert carried_carb < 3.0 * float(ctx['total_carb'][-1])
+            assert carried_carb < 3.0 * float(ctx['total_carb'].max())
     assert found, 'no seed had carbohydrate on board at the boundary'
 
 

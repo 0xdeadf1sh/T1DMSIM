@@ -54,9 +54,10 @@ One curve per meal, summing to the meal's grams, `carb_amount`. Rescue and trend
 
 ### Logged carbohydrate
 
-The patient logs every carb event at its true onset step, but the grams and the glycaemic index are guesses. A meal logs the same `carb_estimate` that sizes its bolus, so the log and the dose agree; every other carb event — rescue, follow-up snack, trend carbs — draws its own:
+The patient logs a carb event at its true onset step (a pump patient's bolused meal at the bolus step), but the grams and the glycaemic index are guesses. A meal logs the same `carb_estimate` that sizes its bolus, so the log and the dose agree; every other carb event — rescue, follow-up snack, top-up, trend carbs — draws its own. Large meals are underestimated (Roversi 2020), and the guess is rounded to the patient's `carb_log_round_g`:
 
-    logged_grams   = grams * max(0, 1 + N(CARB_COUNT_UNDERBOLUS_BIAS, carb_count_error_sigma))
+    bias(g)        = CARB_COUNT_UNDERBOLUS_BIAS - CARB_COUNT_LARGE_MEAL_SLOPE * max(0, g - CARB_COUNT_LARGE_MEAL_PIVOT_G) / g
+    logged_grams   = round_to(carb_log_round_g, grams * max(0, 1 + N(bias(grams), carb_count_error_sigma)))
     gi_guess_sigma = GI_GUESS_SIGMA_BASE * (1.3 - s3)^2                  per patient
     logged_gi      = clip(GI + N(0, gi_guess_sigma), 0, 100)             per event
 
