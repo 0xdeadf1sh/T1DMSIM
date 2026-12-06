@@ -53,7 +53,7 @@ from compare_all_datasets import (  # noqa: E402
     load_azt1d_patients, load_azt1d_events,
     regularize_bg, regularize_bg_15min, OHIO_DIR,
 )
-from simulator import T1DMSimulator  # noqa: E402
+from simulator import SIMULATOR_WARMUP_HOURS, T1DMSimulator  # noqa: E402
 import extended_stats as es  # noqa: E402
 
 
@@ -474,7 +474,7 @@ def assemble_cohort(name, items, regularize_fn, step_min):
     return cohort
 
 
-def assemble_sim(n_seeds=30, days=70, warmup_h=24):
+def assemble_sim(n_seeds=30, days=70, warmup_h=int(SIMULATOR_WARMUP_HOURS)):
     """Run the simulator once per seed and capture every output channel.
 
     Returns `(items, raw_runs)`: the (seed_id, [(ts, bg_observed), ...]) tuples
@@ -2591,8 +2591,8 @@ def main():
                     help="number of simulator seeds to pool (default 100)")
     ap.add_argument("--days", type=int, default=70,
                     help="simulated days per seed (default 70)")
-    ap.add_argument("--warmup-h", type=int, default=24,
-                    help="warm-up hours discarded per seed (default 24)")
+    ap.add_argument("--warmup-h", type=int, default=int(SIMULATOR_WARMUP_HOURS),
+                    help="warm-up hours discarded per seed (default SIMULATOR_WARMUP_HOURS)")
     ap.add_argument("--baseline-only", action="store_true",
                     help="write only the simulator's entry of diff/stats.json; no cohorts")
     cfg = ap.parse_args()
