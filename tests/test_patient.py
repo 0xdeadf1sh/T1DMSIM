@@ -70,9 +70,11 @@ class TestPhysiologicalParameters:
         pop = padova.load_population()
         lo = np.array(pop["lo"]) / padova.SAMPLE_RANGE_WIDEN
         hi = np.array(pop["hi"]) * padova.SAMPLE_RANGE_WIDEN
+        s = padova.INSULIN_POTENCY_SCALE
+        unscale = {"Vmx": 1 / s, "kp3": 1 / s, "u2ss": s}
         for seed in range(20):
             p = make_patient(seed)
-            v = np.array([p.padova[k] for k in pop["names"]])
+            v = np.array([p.padova[k] * unscale.get(k, 1.0) for k in pop["names"]])
             assert np.all(v >= lo) and np.all(v <= hi), f"seed={seed}: outside the range"
             assert p.body_weight_kg == p.padova["BW"]
             eng = padova.Padova(p.padova, p.padova_x0)

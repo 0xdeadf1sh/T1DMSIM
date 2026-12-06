@@ -17,6 +17,8 @@ FREE_LOG = ("BW", "EGPb", "Gb", "kabs", "kmax", "kmin", "Vg", "Vi", "Vmx", "Km0"
 FREE_LOGIT = ("b", "d")
 FIXED = {"f": 0.9, "ke1": 0.0005, "ke2": 339.0, "Fsnc": 1.0, "HEb": 0.6}
 SAMPLE_RANGE_WIDEN = 1.25  # a draw must lie within [min / this, max * this] of the fit set
+# [FIT] Insulin potency: Vmx and kp3 times this, u2ss over it; the basal state is unchanged.
+INSULIN_POTENCY_SCALE = 1.8
 THERAPY_MEAL_MIN = 300
 THERAPY_CF_MIN = 360
 
@@ -166,6 +168,9 @@ def sample_patient(rng: np.random.Generator, pop: dict, max_tries: int = 1000) -
         v = np.array([free[k] for k in names])
         if np.any(v < lo) or np.any(v > hi):
             continue
+        free["Vmx"] *= INSULIN_POTENCY_SCALE
+        free["kp3"] *= INSULIN_POTENCY_SCALE
+        free["u2ss"] /= INSULIN_POTENCY_SCALE
         p, x0 = derive(free)
         if x0[GT] > 0 and p["Vm0"] > 0:
             return p, x0
