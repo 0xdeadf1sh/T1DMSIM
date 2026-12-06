@@ -56,7 +56,7 @@ The patient logs a carb event at its true onset step (a pump patient's bolused m
     gi_guess_sigma = GI_GUESS_SIGMA_BASE * (1.3 - s3)^2                  per patient
     logged_gi      = clip(GI + N(0, gi_guess_sigma), 0, 100)             per event
 
-The logged curve is a second gamma, `gamma_curve(logged_grams, gi_gamma_params(logged_gi))`, laid at the true onset index and accumulated apart from the true one. A 0 g guess logs nothing — no curve and no event row. Nothing physiological reads the logged curve: `glucose_in`, the glycogen refill, postprandial insulin resistance, carbs-on-board and the delayed-HGO rebound all read the true one. The guesses are drawn from a generator keyed on the simulator seed alone, so a seed's BG trace is independent of them.
+The logged curve is a second gamma, `gamma_curve(logged_grams, gi_gamma_params(logged_gi))`, laid at the true onset index and accumulated apart from the true one. A 0 g guess logs nothing — no curve and no event row. Nothing physiological reads the logged curve: Padova's gut, postprandial insulin resistance, carbs-on-board and the delayed-HGO rebound all read the true one. The guesses are drawn from a generator keyed on the simulator seed alone, so a seed's BG trace is independent of them.
 
 The step dict exports the logged curve as `total_carb` and the true curve as `total_carb_true`; the `carb_g` and `carb_gi` point-event channels carry the guess.
 
@@ -81,6 +81,8 @@ Basal (long-acting): Bateman curve from `basal_curve()`, per analogue in `BASAL_
 
 The action window (`action_hours`: 73, 101, 133 h) ends where 3% of the untruncated area remains, so daily doses overlap as at steady state. A smootherstep over the first `BASAL_ONSET_RAMP_HOURS` (3 h) eases each dose in from zero, so the summed basal has no corner at an injection, and one over the last `CURVE_TAIL_CLIP_FRACTION` (1/6) of the window tapers the residual to zero. Normalized so the area equals the dose.
 
+An MDI patient starts at steady state: at step 0 the simulator queues the remaining tails of the once-daily doses taken before t = 0, at the habitual slot and the unadjusted `basal_dose`, and empties Padova's subcutaneous depot, since MDI basal enters as plasma insulin.
+
 ### Injection site quality (lipohypertrophy)
 
 Every dose (basal, meal bolus, hyper correction, trend correction) is multiplied by a per-dose factor. Low `lifestyle_consistency` (s4) means poor site rotation and higher dose-to-dose variance; the PK shape (k, theta, duration) is set by the *intended* dose, only the absorbed amount varies:
@@ -93,7 +95,7 @@ A basal dose contracts its factor toward 1.0 by `BASAL_SITE_QUALITY_DAMPING`, si
 
 ### Logged insulin
 
-The patient records the dose they injected, not the dose that reached the blood. Each insulin curve is accompanied by a logged curve scaled back to the intended amount, `delivered_curve * (intended_dose / delivered_dose)`, and by an event row carrying `intended_dose`. Only the delivered curve enters `glucose_out` and the HGO Hill function. The step dict exports the log as `total_insulin`, `basal_insulin` and `bolus_insulin`, the delivered amounts as `total_insulin_true`, `basal_insulin_true` and `bolus_insulin_true`, and the `bolus_u` / `basal_u` point events carry the intended dose.
+The patient records the dose they injected, not the dose that reached the blood. Each insulin curve is accompanied by a logged curve scaled back to the intended amount, `delivered_curve * (intended_dose / delivered_dose)`, and by an event row carrying `intended_dose`. Only the delivered amount enters Padova. The step dict exports the log as `total_insulin`, `basal_insulin` and `bolus_insulin`, the delivered amounts as `total_insulin_true`, `basal_insulin_true` and `bolus_insulin_true`, and the `bolus_u` / `basal_u` point events carry the intended dose.
 
 
 ## Insulin Sensitivity
@@ -260,16 +262,17 @@ Hypo correction (BG_observed < hypo_threshold):
     correction_grams  = max(HYPO_RESCUE_MIN_GRAMS, deficit / RESCUE_BELIEVED_RISE_PER_G
                             * (HYPO_RESCUE_DEFICIT_GAIN + panic_factor * HYPO_RESCUE_PANIC_GAIN))
 
-The trigger is the per-patient `hypo_threshold`, sampled once in `generate_patient` from that patient's own `skill_avg`: attentive/competent patients act on the drop earlier. The gain is piecewise about `HYPO_THRESHOLD_SKILL_MID = 0.5` because `SKILL_MIN` and `SKILL_MAX` (0.15 / 0.98) are not symmetric around it, so the population spans `HYPO_THRESHOLD_MEDIAN ± HYPO_THRESHOLD_SKILL_SPAN` — 50 to 70 mg/dL, median 60 — with median skill landing on the median threshold. The same value defines "low" everywhere else the patient acts on it. A meal bolus is gated on the patient glancing at the CGM first — probability `BOLUS_BG_CHECK_BASE_PROB + 0.05 * attentiveness`, so 0.95 to 0.999 and not a certainty — and on that glance the bolus is skipped below the threshold and scaled by `BOLUS_REDUCE_FACTOR_BASE + 0.3 * dosing_competence` within `BOLUS_REDUCE_MARGIN` (30 mg/dL) above it.
+The trigger is the per-patient `hypo_threshold`, sampled once in `generate_patient` from that patient's own `skill_avg`: attentive/competent patients act on the drop earlier. The gain is piecewise about `HYPO_THRESHOLD_SKILL_MID = 0.5` because `SKILL_MIN` and `SKILL_MAX` (0.15 / 0.98) are not symmetric around it, so the population spans `HYPO_THRESHOLD_MEDIAN ± HYPO_THRESHOLD_SKILL_SPAN` — 58.5 to 78.5 mg/dL, median 68.5 — with median skill landing on the median threshold. The same value defines "low" everywhere else the patient acts on it. A meal bolus is gated on the patient glancing at the CGM first — probability `BOLUS_BG_CHECK_BASE_PROB + 0.05 * attentiveness`, so 0.95 to 0.999 and not a certainty — and on that glance the bolus is skipped below the threshold and scaled by `BOLUS_REDUCE_FACTOR_BASE + 0.3 * dosing_competence` within `BOLUS_REDUCE_MARGIN` (30 mg/dL) above it.
 
-The deficit is measured against `projected_bg`, not the current reading: this is the recheck half of the rule of 15, so rescue glucose already swallowed and still absorbing is counted before more is eaten, and half the drop the bolus insulin still acting will cause is subtracted. One rescue covers the whole projected deficit, so a deep low is not treated in small, frequent doses. Only correction carbs are counted (tracked separately from meal carbs, which arrive with a bolus attached), `BG_SCALE_FACTOR` converts grams to the mg/dL they will raise, and `awareness` = `COB_AWARENESS_BASE + COB_AWARENESS_SKILL * dosing_competence` rises to 0.89 at the `SKILL_MAX` ceiling of 0.98, approaching but never reaching its 0.90 limit. When `projected_bg >= hypo_threshold` the patient waits instead of eating. With probability `RAGE_EAT_PROBABILITY_BASE * (1 - dosing_competence)` the arithmetic is discarded (`cob_consideration = 0`) and the patient treats on the raw reading.
+The deficit is measured against `projected_bg`, not the current reading: this is the recheck half of the rule of 15, so rescue glucose already swallowed and still absorbing is counted before more is eaten, and half the drop the bolus insulin still acting will cause is subtracted. One rescue covers the whole projected deficit, so a deep low is not treated in small, frequent doses. Only correction carbs are counted (tracked separately from meal carbs, which arrive with a bolus attached), `RESCUE_BELIEVED_RISE_PER_G` converts grams to the mg/dL the patient believes they will raise, and `awareness` = `COB_AWARENESS_BASE + COB_AWARENESS_SKILL * dosing_competence` rises to 0.89 at the `SKILL_MAX` ceiling of 0.98, approaching but never reaching its 0.90 limit. When `projected_bg >= hypo_threshold` the patient waits instead of eating. With probability `RAGE_EAT_PROBABILITY_BASE * (1 - dosing_competence)` the arithmetic is discarded (`cob_consideration = 0`) and the patient treats on the raw reading.
 
 CGM alerts (`LOW_ALERT`, `URGENT_LOW_ALARM`) and severe hypo (BG_observed < `SEVERE_HYPO_THRESHOLD`) bypass the CGM check interval, but a `SEVERE_HYPO_REFRACTORY_MIN` gate still applies between back-to-back doses so stacked carbs don't sawtooth into post-correction hypers. After any hypo correction on MDI or a sensor-augmented pump, basal is scaled down along a sin² envelope, to `POST_HYPO_BASAL_SUSPEND_FACTOR` at its deepest, over `POST_HYPO_BASAL_SUSPEND_DURATION_HOURS` (pump-suspend / temp-basal analogue); overlapping envelopes combine as `1 − Π(1 − envelope)`, and skill-gated patients (`skill_avg > HYPO_FOLLOWUP_SKILL_THRESHOLD`) eat a slow-carb follow-up snack of `HYPO_FOLLOWUP_FRACTION × correction_grams`.
 
 Hyper correction (BG_observed > eff_high_thresh):
 
     eff_high_thresh   = BG_HIGH_THRESHOLD - 25 * skill_avg
-    iob_consideration = IOB * correction_factor * (0.7 + 0.3 * dosing_competence)
+    iob_awareness     = 1 on a pump, else 0.7 + 0.3 * dosing_competence
+    iob_consideration = IOB * correction_factor * iob_awareness
     adjusted_excess   = max(0, (BG_observed - BG_TARGET) - iob_consideration)
     correction_dose   = max(0.5, adjusted_excess / correction_factor * (1 + noise))
     urgency           = min(3, 1 + max(0, (BG_observed - BG_HIGH_THRESHOLD) / 50))
@@ -304,7 +307,7 @@ Mechanisms that perturb the deterministic core above, closing the gap between an
 
 ### Per-step absorption noise
 
-AR(1) multiplicative terms on Padova's gut rates and subcutaneous absorption rates (see Parameter modulation). Both sigmas are currently 0, so the terms are identically 0:
+AR(1) multiplicative terms on Padova's gut rates and subcutaneous absorption rates (see Parameter modulation). The carb sigma is 0, so its term is identically 0; the insulin sigma is fitted:
 
     ar_carb    ~ AR(1) of N(0, CARB_ABSORPTION_NOISE_SIGMA)      scales kmax, kmin, kabs
     ar_insulin ~ AR(1) of N(0, INSULIN_ABSORPTION_NOISE_SIGMA)   scales ka1, ka2

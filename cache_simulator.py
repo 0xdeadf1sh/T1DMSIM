@@ -185,13 +185,7 @@ def _kovatchev_numerators(bg: np.ndarray) -> tuple[float, float]:
 # import). Emits normalization_stats.json alongside meta.json.
 # ============================================================================
 
-# Kovatchev risk constants anchored so f(40) = -sqrt(10) and f(400) = +sqrt(10);
-# mirror T1DMAI/utils._KOVATCHEV_* -- model risk space, distinct from the clinical
-# LBGI/HBGI constants used by _kovatchev_numerators. The anchor points are a
-# property of these constants and stay fixed; they are NOT tied to
-# BG_CLAMP_MIN/MAX, which now clip to [10, 400] so the transform extends to
-# f(10) = -6.82. Re-anchoring to the new floor would compress the hypoglycemic
-# stretch, which is the whole reason the model forecasts in this space.
+# Model risk space, f(40) = -sqrt(10), f(400) = +sqrt(10), mirrors T1DMAI/utils; f(1) = -12.31.
 NORM_BG_RISK_SCALE = 2.2211457449985317
 NORM_BG_RISK_POWER = 1.084
 NORM_BG_RISK_OFFSET = 5.540076976170212

@@ -308,7 +308,7 @@ BG_INITIAL_FLOOR = 40.0  # a run starts at a plausible BG, not pinned in severe 
 SEVERE_HYPO_THRESHOLD = 25.0  # below this a rescue is due sooner (SEVERE_HYPO_REFRACTORY_MIN)
 
 # CGM noise; the sensor reads Padova's interstitial glucose, which trails plasma by 1 / ksc
-CGM_NOISE_FRACTION = 0.060  # [GE-FIX] 0.120→0.060 — reverted the HIVAR 2x back to the value calibrated for the ~5.8 mg/dL Δ5min-std target; the true-BG delta scale is now carried by BG_SCALE_FACTOR, and observed acf(8h) stays ~true (~0.03) since sensor noise no longer dilutes it.
+CGM_NOISE_FRACTION = 0.060  # innovation SD of the CGM's AR(1) proportional noise
                             # (~9 mg/dL drift around BG=150). Bumped from 0.018 to compensate
                             # for the AR(1) step-to-step variance reduction; preserves the
                             # 5.81 mg/dL Δ5min std target while producing the smooth,
