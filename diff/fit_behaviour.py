@@ -20,8 +20,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 import simulator  # noqa: E402
-from behaviour_stats import (BY_MODALITY, MDI_ONLY, POOLED, Trace, metrics,  # noqa: E402
-                             sim_trace)
+from behaviour_stats import (BY_MODALITY, MDI_ONLY, OUTCOME, POOLED, Trace,  # noqa: E402
+                             metrics, sim_trace)
 
 QS = (10, 25, 50, 75, 90)
 WARMUP_DAYS = 2
@@ -67,7 +67,7 @@ PARAMS = [
     ("CGM_CHECK_INTERVAL_ATTENTIVE", 5.0, 60.0, True),
     ("CGM_CHECK_INTERVAL_INATTENTIVE", 45.0, 480.0, True),
     ("BG_HIGH_THRESHOLD", 150.0, 240.0, False),
-    ("PATIENCE_TIME_COMPETENT", 30.0, 240.0, True),
+    ("PATIENCE_TIME_COMPETENT", 30.0, 360.0, True),
     ("MDI_HALF_UNIT_PEN_PROB", 0.0, 0.8, False),
     ("MDI_BASAL_BEDTIME_PROB", 0.0, 1.0, False),
     ("MDI_BASAL_JITTER_MIN_MEAN", 5.0, 180.0, True),
@@ -77,6 +77,14 @@ PARAMS = [
     ("BOLUSED_CARB_LOG_PROB[mdi]", 0.3, 1.0, False),
     ("BOLUSED_CARB_LOG_PROB[sap]", 0.3, 1.0, False),
     ("BOLUSED_CARB_LOG_PROB[aid]", 0.3, 1.0, False),
+    ("BASAL_DOSE_REL_SIGMA", 0.02, 0.5, True),
+    ("ICR_MISTUNE_LOG_SIGMA", 0.02, 0.5, True),
+    ("CF_MISTUNE_LOG_SIGMA", 0.02, 0.5, True),
+    ("DAWN_HGO_AMPLITUDE_MEAN", 0.0, 15.0, False),
+    ("AID_TARGET", 100.0, 140.0, False),
+    ("AID_SUSPEND_BELOW", 60.0, 100.0, False),
+    ("HYPO_THRESHOLD_MEDIAN", 55.0, 85.0, False),
+    ("ALARM_SLEEP_THROUGH_PROB", 0.02, 0.9, True),
 ]
 REG_WEIGHT = 2.0  # penalty per unit squared move from the start, in unit-cube coordinates
 
@@ -87,8 +95,17 @@ REACTIVE_PARAMS = {
     "HYPO_RESCUE_MIN_GRAMS", "HYPO_RESCUE_TARGET_MARGIN", "HYPO_FOLLOWUP_FRACTION",
     "CGM_CHECK_INTERVAL_ATTENTIVE", "CGM_CHECK_INTERVAL_INATTENTIVE", "BG_HIGH_THRESHOLD",
     "PATIENCE_TIME_COMPETENT", "AID_MANUAL_CORRECTION_LIFT", "AID_AUTOBOLUS_FRACTION",
-    "MDI_BASAL_BEDTIME_PROB", "MDI_BASAL_JITTER_MIN_MEAN",  # ~9 logged subjects: set by hand
+    "MDI_BASAL_BEDTIME_PROB", "MDI_BASAL_JITTER_MIN_MEAN",
+    "BASAL_DOSE_REL_SIGMA", "ICR_MISTUNE_LOG_SIGMA", "CF_MISTUNE_LOG_SIGMA",
+    "DAWN_HGO_AMPLITUDE_MEAN", "AID_TARGET", "AID_SUSPEND_BELOW", "HYPO_THRESHOLD_MEDIAN",
+    "ALARM_SLEEP_THROUGH_PROB",
 }
+HAND_SET = {"MDI_BASAL_BEDTIME_PROB", "MDI_BASAL_JITTER_MIN_MEAN"}  # ~9 logged subjects
+# Hypo invariants from CLAUDE.md, on true BG: (population mean, worst patient) time below 55.
+TBR55_MEAN_MAX, TBR55_PATIENT_MAX = 0.02, 0.06
+SEVERE_EPISODE_MAX_H = 2.0  # no episode below 55 may last longer
+SKILL_TIR_MIN = 0.4         # regression canary: skill and TIR stay positively correlated
+INVARIANT_WEIGHT = 50.0
 # What a day plan alone decides; bolus size is out, being carbs over ICR, a physiology term.
 PLANNED_METRICS = set(POOLED) | {
     "eat_occasions_per_day", "meal_small_lt15g_frac", "meal_ge15g_bolused_frac",
@@ -98,7 +115,9 @@ PLANNED_METRICS = set(POOLED) | {
 }
 
 
-def active_params(planned_only: bool) -> list:
+def active_params(planned_only: bool, reactive: bool = False) -> list:
+    if reactive:
+        return [p for p in PARAMS if p[0] in REACTIVE_PARAMS - HAND_SET]
     return [p for p in PARAMS if not (planned_only and p[0] in REACTIVE_PARAMS)]
 
 
@@ -219,10 +238,41 @@ def run_patient(task: tuple) -> dict:
     sim.inject_curve = recording_inject
     r = sim.generate_hours(days * 24)
     m = metrics(sim_trace(r, WARMUP_DAYS * 24, simulator.SIMULATION_START_DAY_OF_WEEK))
+    m.update(invariant_metrics(r["bg"][WARMUP_DAYS * simulator.STEPS_PER_DAY:]))
+    p = sim.patient
+    m["skill"] = (p.dietary_discipline + p.attentiveness + p.dosing_competence
+                  + p.lifestyle_consistency) / 4.0
     m["group"] = sim.patient.modality
     m["carb_count_abs_rel_error"] = sim.patient.carb_count_error_sigma * math.sqrt(2 / math.pi)
     m.update(truth_metrics(doses, days - WARMUP_DAYS, WARMUP_DAYS * simulator.STEPS_PER_DAY))
     return m
+
+
+def invariant_metrics(bg: np.ndarray) -> dict:
+    """True-BG time below 55 and the longest episode below it, in hours."""
+    low = bg < 55.0
+    longest = run = 0
+    for v in low:
+        run = run + 1 if v else 0
+        longest = max(longest, run)
+    return {"tbr55_true": float(low.mean()),
+            "severe_longest_h": longest * simulator.DT_MINUTES / 60.0,
+            "tir_true": float(np.mean((bg >= 70) & (bg <= 180)))}
+
+
+def invariant_terms(patients: list) -> dict:
+    """Penalties past the CLAUDE.md hypo invariants and the skill-TIR canary."""
+    tbr = np.array([p["tbr55_true"] for p in patients])
+    longest = np.array([p["severe_longest_h"] for p in patients])
+    skill = np.array([p["skill"] for p in patients])
+    tir = np.array([p["tir_true"] for p in patients])
+    rank = lambda a: np.argsort(np.argsort(a))  # noqa: E731
+    rho = float(np.corrcoef(rank(skill), rank(tir))[0, 1])
+    w = INVARIANT_WEIGHT
+    return {"inv:tbr55_mean": w * (max(0.0, tbr.mean() - TBR55_MEAN_MAX) / TBR55_MEAN_MAX) ** 2,
+            "inv:tbr55_max": w * (max(0.0, tbr.max() - TBR55_PATIENT_MAX) / TBR55_PATIENT_MAX) ** 2,
+            "inv:severe_long": w * float(np.mean(longest > SEVERE_EPISODE_MAX_H)) * 10.0,
+            "inv:skill_tir": w * max(0.0, SKILL_TIR_MIN - rho) ** 2}
 
 
 def _quantiles(xs: list) -> np.ndarray:
@@ -246,7 +296,12 @@ def loss(patients: list, targets: dict, priors: list, planned_only: bool) -> flo
 def loss_terms(patients: list, targets: dict, priors: list, planned_only: bool) -> dict:
     terms = _all_terms(patients, targets, priors)
     if not planned_only:
-        return terms
+        tm = targets["metrics"]
+        for k in OUTCOME:
+            for g in ("mdi", "sap", "aid"):
+                terms[f"{k}/{g}"] = _term(
+                    _quantiles([p[k] for p in patients if p["group"] == g]), tm[k][g])
+        return terms | invariant_terms(patients)
     return {k: v for k, v in terms.items() if k == "meal_hour_profile"
             or k.removeprefix("prior:").split("/")[0] in PLANNED_METRICS}
 
@@ -358,10 +413,13 @@ def main() -> None:
     ap.add_argument("--targets", default=os.path.join(HERE, "behaviour_targets.json"))
     ap.add_argument("--planned-only", action="store_true",
                     help="run the day planner alone and fit only what it decides")
+    ap.add_argument("--reactive", action="store_true",
+                    help="run the full simulator and fit only the reactive constants")
     ap.add_argument("--patience", type=int, default=15,
                     help="stop after this many generations without a better best")
+    ap.add_argument("--init", metavar="BEST_JSON", help="start from the constants in BEST_JSON")
     a = ap.parse_args()
-    params = active_params(a.planned_only)
+    params = active_params(a.planned_only, a.reactive)
 
     with open(a.targets) as f:
         targets = json.load(f)
@@ -370,6 +428,8 @@ def main() -> None:
     os.makedirs(a.out, exist_ok=True)
     seeds = list(range(a.seed_offset, a.seed_offset + a.patients))
     start = {name: get_param(name) for name, *_ in PARAMS}
+    if a.init:
+        start |= {k: v for k, v in json.load(open(a.init))["params"].items() if k in start}
 
     with Pool(a.jobs) as pool:
         if a.report is not None:
