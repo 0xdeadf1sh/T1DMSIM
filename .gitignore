@@ -26,9 +26,8 @@ datasets/
 *.npy
 *.tar.gz
 
-# Paper sources stay local; only the built PDF is published
-paper/*
-!paper/main.pdf
+# Paper stays local
+paper/
 
 # Private working notes (never shipped)
 scratch/
