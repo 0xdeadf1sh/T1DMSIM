@@ -86,9 +86,9 @@ def tail_channel_names(events: bool) -> tuple[str, ...]:
 
 PATCH_SIZE = 6                                              # inference.md §11
 MAX_CONTEXT_PATCHES = 336                                   # 7 d of context
-PREDICTION_PATCHES = 4                                      # 2 h of forecast
 DEFAULT_CONTEXT_STEPS = MAX_CONTEXT_PATCHES * PATCH_SIZE    # 2016
-DEFAULT_TAIL_STEPS = PREDICTION_PATCHES * PATCH_SIZE        # 24
+DEFAULT_TAIL_HOURS = 8  # a lower bound per consumer horizon (cache.md §1)
+DEFAULT_TAIL_STEPS = DEFAULT_TAIL_HOURS * 60 // DT_MINUTES  # 96
 DEFAULT_WARMUP_OFFSET_STEPS = STEPS_PER_DAY  # drawn per row: a uniform boundary hour
 
 # The index IS the arm's identity; a 2x2 factorial over the two boundary doses.
@@ -109,7 +109,7 @@ SKILLS_FILE = 'skills.npy'
 MODALITY_FILE = 'modality.npy'  # int8 per row, simulator.MODALITY_CODES
 
 # Minutes after the boundary at which DATASET.md reports each arm's mean BG.
-TAIL_REPORT_OFFSETS_MIN = (30, 60, 90, 120)
+TAIL_REPORT_OFFSETS_MIN = (30, 60, 120, 240, 480)
 
 
 # ============================================================================
@@ -551,10 +551,15 @@ def simulate_to_boundary(
     return sim, channels, stats, draws
 
 
+def tail_report_offsets(tail_steps: int) -> tuple[int, ...]:
+    """The TAIL_REPORT_OFFSETS_MIN a tail of ``tail_steps`` reaches; the last step if none."""
+    reached = tuple(m for m in TAIL_REPORT_OFFSETS_MIN if m <= tail_steps * DT_MINUTES)
+    return reached or (tail_steps * DT_MINUTES,)
+
+
 def tail_report_indices(tail_steps: int) -> tuple[int, ...]:
-    """Tail index of each TAIL_REPORT_OFFSETS_MIN offset; step i lands at +5(i+1) min."""
-    return tuple(min(tail_steps - 1, int(m / DT_MINUTES) - 1)
-                 for m in TAIL_REPORT_OFFSETS_MIN)
+    """Tail index of each reported offset; step i lands at +5(i+1) min."""
+    return tuple(m // DT_MINUTES - 1 for m in tail_report_offsets(tail_steps))
 
 
 def simulate_row(seed: int,
@@ -709,7 +714,7 @@ class StatAccumulator:
     )
     _DOSE_KEYS = ('dose_bolus_u', 'dose_carb_g', 'dose_carb_gi', 'dose_site_factor')
 
-    def __init__(self) -> None:
+    def __init__(self, tail_steps: int = DEFAULT_TAIL_STEPS) -> None:
         self.n_rows = 0
         self.sums = {k: 0.0 for k in self._SUM_KEYS}
         self.icr_sum = 0.0
@@ -722,7 +727,8 @@ class StatAccumulator:
         self.n_fallback = 0
         self.n_hypo_rows = 0
         self.n_hypo_qualified = 0
-        self.tail_bg_sum = np.zeros((N_TAIL_ARMS, len(TAIL_REPORT_OFFSETS_MIN)), np.float64)
+        self.tail_bg_sum = np.zeros((N_TAIL_ARMS, len(tail_report_offsets(tail_steps))),
+                                    np.float64)
         self.dose_sum = {k: 0.0 for k in self._DOSE_KEYS}
         self.dose_min = {k: math.inf for k in self._DOSE_KEYS}
         self.dose_max = {k: -math.inf for k in self._DOSE_KEYS}
@@ -1080,7 +1086,7 @@ def _finalize_report(
         'tails': {
             'arms': list(TAIL_ARMS),
             'tail_steps': params['tail_steps'],
-            'offsets_min': list(TAIL_REPORT_OFFSETS_MIN),
+            'offsets_min': list(tail_report_offsets(params['tail_steps'])),
             'bg_mean': (acc.tail_bg_sum / n).tolist() if n else [],
             'dose': {
                 k: {'mean': acc.dose_sum[k] / n if n else 0.0,
@@ -1422,7 +1428,7 @@ def build_cache(
     print(f'Output dir:         {out_dir} (building in {partial_dir})')
     print()
 
-    acc = StatAccumulator()
+    acc = StatAccumulator(tail_steps)
     icr_arr = np.zeros(pool_size, dtype=np.float32)
     skills_arr = np.zeros((pool_size, len(SKILL_NAMES)), dtype=np.float32)
     modality_arr = np.zeros(pool_size, dtype=np.int8)

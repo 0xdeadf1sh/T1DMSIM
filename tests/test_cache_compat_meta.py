@@ -76,7 +76,7 @@ def test_rerender_refuses_a_foreign_cache_format(tmp_path, monkeypatch, capsys):
 def test_contract_geometry_is_the_default():
     # SPEC/cache.md fixes both; a cache built to other arithmetic cannot train.
     assert cs.DEFAULT_CONTEXT_STEPS == cs.MAX_CONTEXT_PATCHES * cs.PATCH_SIZE == 2016
-    assert cs.DEFAULT_TAIL_STEPS == cs.PREDICTION_PATCHES * cs.PATCH_SIZE == 24
+    assert cs.DEFAULT_TAIL_STEPS == 96 and cs.DEFAULT_TAIL_STEPS % cs.PATCH_SIZE == 0
     assert cs.DEFAULT_WARMUP_OFFSET_STEPS == 288
     assert cs.TAIL_ARMS == ('none', 'bolus', 'carbs', 'bolus_carbs')
     assert cs.SKILL_NAMES == ('dietary_discipline', 'attentiveness',

@@ -139,8 +139,11 @@ def test_arms_differ_only_through_the_injected_dose():
     logged_carb = gamma_curve(dose.logged_carb_g, *gi_gamma_params(dose.logged_carb_gi))
 
     ins, carb = tails['bolus_insulin'], tails['total_carb']
-    assert np.allclose(ins[1] - ins[0], logged_bolus[:T], rtol=1e-4, atol=1e-6)
-    assert np.allclose(carb[2] - carb[0], logged_carb[:T], rtol=1e-4, atol=1e-6)
+
+    def fit(c):
+        return np.pad(c[:T], (0, max(0, T - len(c))))
+    assert np.allclose(ins[1] - ins[0], fit(logged_bolus), rtol=1e-4, atol=1e-6)
+    assert np.allclose(carb[2] - carb[0], fit(logged_carb), rtol=1e-4, atol=1e-6)
     # An arm without a dose of a kind carries exactly arm 0's channel for it.
     assert np.array_equal(carb[1], carb[0])
     assert np.array_equal(ins[2], ins[0])
@@ -475,4 +478,12 @@ def test_dataset_md_reports_the_tails(tmp_path):
     assert 'Bolus (U, intended)' in md
     # Carbohydrate raises BG at +120 min and a bolus lowers it.
     bg = report['tails']['bg_mean']
-    assert bg[2][-1] > bg[0][-1] > bg[1][-1]
+    at120 = cs.TAIL_REPORT_OFFSETS_MIN.index(120)
+    assert bg[2][at120] > bg[0][at120] > bg[1][at120]
+
+
+def test_report_offsets_stop_at_the_tail():
+    assert cs.tail_report_offsets(96) == (30, 60, 120, 240, 480)
+    assert cs.tail_report_offsets(24) == (30, 60, 120)
+    assert cs.tail_report_indices(24) == (5, 11, 23)
+    assert cs.tail_report_offsets(4) == (20,)
