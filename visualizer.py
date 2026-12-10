@@ -1,7 +1,4 @@
-"""Interactive pygame visualizer for the simulator.
-
-Keys 1-9 toggle the CURVES entries below, in order; the rest of the bindings are
-listed under "Visualizer Controls" in README.md."""
+"""Interactive pygame visualizer. Key bindings: README.md, "Visualizer keys"."""
 
 import sys
 import os
@@ -12,7 +9,6 @@ import numpy as np
 if os.environ.get('XDG_SESSION_TYPE') == 'wayland':
     os.environ['SDL_VIDEODRIVER'] = 'x11'
 
-# Suppress pygame welcome message
 os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'
 import pygame
 import pygame.freetype
@@ -21,54 +17,42 @@ from simulator import (T1DMSimulator, DT_MINUTES, SIMULATION_START_DAY_OF_WEEK,
                        BG_CLAMP_MIN, BG_CLAMP_MAX, SIMULATOR_WARMUP_HOURS)
 
 DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-WARMUP_HOURS = int(SIMULATOR_WARMUP_HOURS)  # discarded before the displayed window starts; never a local literal, or the GUI shows a settling transient the corpus never contains
+# Import, never a literal: the GUI must not show a settling transient the corpus lacks.
+WARMUP_HOURS = int(SIMULATOR_WARMUP_HOURS)
 WARMUP_DAYS = WARMUP_HOURS // 24
 DISPLAY_START_DOW = (SIMULATION_START_DAY_OF_WEEK + WARMUP_DAYS) % 7
 
-# Nocturnal hours shaded in the chart background (22:00-06:00)
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 6
-NIGHT_OVERLAY_RGBA = (4, 26, 22, 50)   # Cold teal wash — the Grid at night
+NIGHT_OVERLAY_RGBA = (4, 26, 22, 50)
 
-DEFAULT_ZOOM_HOURS = 6.0  # Initial visible window width
+DEFAULT_ZOOM_HOURS = 6.0
 
-# Transient "screenshot saved" modal: total dwell, plus the trailing fade window.
 SCREENSHOT_TOAST_SECONDS = 3.0
 SCREENSHOT_TOAST_FADE = 0.7
 
-# ============================================================================
-# VISUAL THEME — "Tron Legacy" (lime neon on a black Grid)
-# ============================================================================
-# Deep black backdrop, electric-lime hero accent, cyan/orange/magenta neon
-# secondaries. Curves are drawn with a glow underlay (see draw_glow_lines) so
-# the bright core reads as luminous against the dark field.
+BG_COLOR        = (3, 6, 5)
+PANEL_COLOR     = (6, 12, 11)
+GRID_COLOR      = (18, 46, 30)
+GRID_COLOR_MAJOR= (34, 84, 52)
+TEXT_COLOR       = (170, 230, 180)
+TEXT_DIM         = (78, 128, 92)
+TEXT_BRIGHT      = (215, 255, 200)
+ACCENT           = (170, 255, 60)
 
-# Colors
-BG_COLOR        = (3, 6, 5)          # Near-black with a faint green cast
-PANEL_COLOR     = (6, 12, 11)        # Panels barely lift off the void
-GRID_COLOR      = (18, 46, 30)       # Dim lime Grid lines
-GRID_COLOR_MAJOR= (34, 84, 52)       # Brighter lime Grid lines
-TEXT_COLOR       = (170, 230, 180)   # Pale lime
-TEXT_DIM         = (78, 128, 92)     # Muted lime
-TEXT_BRIGHT      = (215, 255, 200)   # Hot lime-white
-ACCENT           = (170, 255, 60)    # Electric lime — the signature glow
+COLOR_BG_TRACE   = (170, 255, 60)
+COLOR_BG_OBS     = (170, 255, 60)
+COLOR_CARB       = (255, 150, 20)
+COLOR_INSULIN    = (40, 210, 255)
+COLOR_IS         = (200, 100, 255)
+COLOR_CONSISTENCY = (255, 55, 130)
+COLOR_DELTA      = (90, 255, 220)
 
-# Curve colors — neon spectrum tuned for a black field
-COLOR_BG_TRACE   = (170, 255, 60)    # Electric lime for BG (the hero trace)
-COLOR_BG_OBS     = (170, 255, 60)    # Electric lime for CGM reading
-COLOR_CARB       = (255, 150, 20)    # Neon amber for carbs (Tron contrast)
-COLOR_INSULIN    = (40, 210, 255)    # Neon cyan for insulin
-COLOR_IS         = (200, 100, 255)   # Neon magenta for IS
-COLOR_CONSISTENCY = (255, 55, 130)   # Hot pink for the lifestyle-consistency bar
-COLOR_DELTA      = (90, 255, 220)    # Aqua-lime for delta
-
-# BG zone colors (for background shading)
 COLOR_LOW        = (180, 40, 40, 25)
 COLOR_IN_RANGE   = (40, 120, 40, 15)
 COLOR_HIGH       = (180, 140, 20, 20)
 COLOR_VERY_HIGH  = (180, 40, 40, 20)
 
-# Layout (base values — scaled at runtime by the current text scale)
 BASE_SIDEBAR_WIDTH = 320
 BASE_HEADER_HEIGHT = 56
 BASE_FOOTER_HEIGHT = 34
@@ -76,29 +60,22 @@ CHART_PADDING    = 10
 MIN_WINDOW_W     = 1200
 MIN_WINDOW_H     = 700
 
-# Base font sizes (medium = 1.0× of these)
 BASE_FONT_SM = 15
 BASE_FONT_MD = 18
 BASE_FONT_LG = 24
 BASE_FONT_XL = 30
 
-# Text scale presets — cycled at runtime with the F key.
-# small ≈ pre-feature defaults; medium is baseline; large (the default) suits
-# hi-DPI / presentation and the maximized-on-open window.
 TEXT_SCALES = {
     'small':  0.80,
     'medium': 1.00,
     'large':  1.25,
 }
 TEXT_SCALE_ORDER = ['small', 'medium', 'large']
+# Large suits hi-DPI displays and the maximized window.
 DEFAULT_TEXT_SCALE = 'large'
 
-STEPS_PER_DAY = 24 * 60 // DT_MINUTES  # 288
+STEPS_PER_DAY = 24 * 60 // DT_MINUTES
 
-
-# ============================================================================
-# CURVE DEFINITIONS
-# ============================================================================
 
 CURVES = [
     {'key': 'bg_observed', 'name': 'Blood Glucose',     'color': COLOR_BG_OBS,  'unit': 'mg/dL', 'y_min': BG_CLAMP_MIN, 'y_max': BG_CLAMP_MAX, 'toggle_key': pygame.K_1},
@@ -112,10 +89,6 @@ CURVES = [
     {'key': 'glucose_in', 'name': 'Glucose In / Out',   'color': (255, 90, 90), 'unit': 'g/step', 'y_min': 0, 'y_max': 5, 'toggle_key': pygame.K_9, 'shadow': 'glucose_out'},
 ]
 
-
-# ============================================================================
-# HELPER: Draw text
-# ============================================================================
 
 def _override_bg(sim, bg):
     """Set the starting BG in Padova's glucose compartments, not only the read-out."""
@@ -137,12 +110,7 @@ def _dim(color, factor):
 
 
 def draw_glow_lines(surface, color, points, width=2, glow=True):
-    """Tron-style polyline: a bright core wrapped in dimmer, wider halos.
-
-    On a near-black field a halo painted in progressively darker shades of the
-    line's own hue reads as a neon glow — brighter than the void at every ring,
-    brightest at the core. Cheap (no per-pixel alpha) and redraw is event-gated.
-    """
+    """Polyline with a bright core inside dimmer, wider halos of the same hue."""
     if len(points) < 2:
         return
     if glow:
@@ -175,15 +143,10 @@ def format_day_time(step_idx):
     return f"Day {day + 1}  {hours:02d}:{minutes:02d}"
 
 
-# ============================================================================
-# MAIN VISUALIZER
-# ============================================================================
-
 class Visualizer:
     def __init__(self):
         pygame.init()
 
-        # Display
         info = pygame.display.Info()
         self.win_w = max(MIN_WINDOW_W, info.current_w - 100)
         self.win_h = max(MIN_WINDOW_H, info.current_h - 100)
@@ -193,10 +156,7 @@ class Visualizer:
         )
         pygame.display.set_caption("T1DM Simulator")
 
-        # Open maximized. The WM-managed maximize (via SDL2) respects panels and
-        # emits a VIDEORESIZE the main loop consumes to resync win_w/win_h/buffer.
-        # Guarded so headless/dummy-driver runs (and any build lacking _sdl2)
-        # silently keep the near-full-screen size above.
+        # The WM maximize respects panels; its VIDEORESIZE resyncs the buffer. No-op without _sdl2.
         try:
             from pygame._sdl2.video import Window
             Window.from_display_module().maximize()
@@ -206,36 +166,28 @@ class Visualizer:
         # Off-screen buffer to eliminate flickering
         self.buffer = pygame.Surface((self.win_w, self.win_h))
 
-        # Fonts + scale-dependent layout (sidebar/header/footer dims live on self
-        # so they can react to text-scale changes; see _apply_text_scale).
         self.text_scale = DEFAULT_TEXT_SCALE
         self._apply_text_scale()
 
-        # Simulator
         self.seed = 42
         self.sim = T1DMSimulator(seed=self.seed)
         self.data = None
         self.total_steps = 0
 
-        # View state
         self.scroll_x = 0           # Leftmost visible step index
-        # Initial zoom: fit DEFAULT_ZOOM_HOURS into the available chart width
         steps_per_hour = 60 // DT_MINUTES
         self.pixels_per_step = self._chart_rect().width / (DEFAULT_ZOOM_HOURS * steps_per_hour)
         # One flag per CURVES entry, in order; the three the model consumes start visible.
         self.curve_visible = [i < 3 for i in range(len(CURVES))]
-        self.hovered_step = None     # Step under mouse cursor
+        self.hovered_step = None
 
-        # Transient "screenshot saved" modal: path string + epoch deadline.
+        # Toast state: path string and a time.time() deadline.
         self.screenshot_msg = None
         self.screenshot_msg_until = 0.0
 
-        # Burn off the first day so display starts after dynamics settle, then
-        # generate the initial 24h of visible data.
         self._warmup(WARMUP_HOURS)
         self._generate(24)
 
-        # Clock
         self.clock = pygame.time.Clock()
 
     def _apply_text_scale(self):
@@ -248,8 +200,6 @@ class Visualizer:
         self.font_xl = pygame.font.SysFont("DejaVu Sans Mono", max(8, int(BASE_FONT_XL * mult)))
         self.sidebar_width = int(BASE_SIDEBAR_WIDTH * mult)
         self.header_height = int(BASE_HEADER_HEIGHT * mult)
-        # Footer must hold the scrollbar; chart leaves room for X-axis time labels above
-        # the footer and curve-name labels above the chart, so they never collide.
         self.footer_height = max(int(BASE_FOOTER_HEIGHT * mult), self.font_sm.get_linesize() + int(18 * mult))
         self.time_label_height = self.font_sm.get_linesize() * 2 + 6  # hour row + day row
         self.curve_label_height = self.font_sm.get_linesize() + 4
@@ -264,7 +214,6 @@ class Visualizer:
         self._apply_text_scale()
 
     def _generate(self, hours):
-        """Generate more data."""
         new_data = self.sim.generate_hours(hours)
         if self.data is None:
             self.data = {k: np.array(v) for k, v in new_data.items()}
@@ -277,7 +226,6 @@ class Visualizer:
         self.sim.generate_hours(hours)
 
     def _reseed(self, seed):
-        """Reset with new seed."""
         self.seed = seed
         self.sim = T1DMSimulator(seed=seed)
         self.data = None
@@ -287,7 +235,6 @@ class Visualizer:
         self._generate(24)
 
     def _chart_rect(self):
-        """Get the chart drawing area."""
         x = self.sidebar_width + CHART_PADDING
         y = self.header_height + CHART_PADDING + self.curve_label_height
         w = self.win_w - self.sidebar_width - CHART_PADDING * 2
@@ -297,7 +244,7 @@ class Visualizer:
         return pygame.Rect(x, y, w, h)
 
     def _visible_range(self):
-        """Get the range of step indices currently visible."""
+        """Return (start, end, visible_steps): visible step indices and the window width."""
         chart = self._chart_rect()
         visible_steps = int(chart.width / self.pixels_per_step)
         start = max(0, self.scroll_x)
@@ -305,11 +252,9 @@ class Visualizer:
         return start, end, visible_steps
 
     def _step_to_x(self, step, chart):
-        """Convert a step index to pixel x coordinate."""
         return chart.x + (step - self.scroll_x) * self.pixels_per_step
 
     def _draw_sidebar(self):
-        """Draw the parameter panel on the left."""
         sidebar = pygame.Rect(0, 0, self.sidebar_width, self.win_h)
         pygame.draw.rect(self.buffer, PANEL_COLOR, sidebar)
         pygame.draw.line(self.buffer, _dim(ACCENT, 0.35),
@@ -325,13 +270,11 @@ class Visualizer:
         draw_text(self.buffer, self.font_lg, "T1DM Simulator", x, y, ACCENT)
         y += self.font_lg.get_linesize() + self._s(6)
 
-        # Seed + text scale
         draw_text(self.buffer, self.font_md, f"Seed: {self.seed}", x, y, ACCENT)
         draw_text(self.buffer, self.font_sm, f"Text: {self.text_scale}",
                   self.sidebar_width - self._s(12), y, TEXT_DIM, anchor='topright')
         y += line_md + self._s(6)
 
-        # Patient profile
         draw_text(self.buffer, self.font_md, "-- Patient Profile --", x, y, TEXT_DIM)
         y += line_md + self._s(4)
 
@@ -372,7 +315,6 @@ class Visualizer:
             draw_text(self.buffer, self.font_sm, summary[key], param_col_x, y, TEXT_COLOR)
             y += line_sm
 
-        # Stats
         if self.data is not None and self.total_steps > 0:
             y += self._s(15)
             draw_text(self.buffer, self.font_md, "-- Statistics --", x, y, TEXT_DIM)
@@ -410,11 +352,7 @@ class Visualizer:
                 draw_text(self.buffer, self.font_sm, val, stats_col_x, y, color)
                 y += line_sm
 
-        # Curve legend / toggles. Each row shows the actual digit key bound
-        # to that curve via its `toggle_key` field — not its position in the
-        # CURVES list — so the on-screen label matches what the keyboard
-        # handler does (otherwise inserting a curve in the middle of CURVES
-        # would silently drift labels off of the bindings).
+        # Label with the bound digit (toggle_key), not the list position, so labels follow bindings.
         y += self._s(15)
         draw_text(self.buffer, self.font_md, "-- Curves (1-9) --", x, y, TEXT_DIM)
         y += line_md + self._s(4)
@@ -428,7 +366,6 @@ class Visualizer:
             draw_text(self.buffer, self.font_sm, f"{label} {prefix} {curve['name']}", x, y, color)
             y += line_sm
 
-        # Controls
         y += self._s(15)
         draw_text(self.buffer, self.font_md, "-- Controls --", x, y, TEXT_DIM)
         y += line_md + self._s(2)
@@ -452,22 +389,18 @@ class Visualizer:
             y += line_sm
 
     def _draw_nocturnal_zones(self, chart):
-        """Shade chart background during nocturnal hours (NIGHT_START_HOUR to NIGHT_END_HOUR)."""
+        """Shade the chart during nocturnal hours (NIGHT_START_HOUR to NIGHT_END_HOUR)."""
         start, end, _ = self._visible_range()
         if start >= end:
             return
         steps_per_hour = 60 // DT_MINUTES
-        # Walk forward across the visible range, marking [night_start, night_end) windows.
-        # Night windows wrap around midnight, so emit two segments per day.
         first_day = start // STEPS_PER_DAY
         last_day = end // STEPS_PER_DAY
         for day in range(first_day - 1, last_day + 2):
             day_start = day * STEPS_PER_DAY
-            # Two pieces of the night that straddle midnight:
-            # 1) NIGHT_START_HOUR through end of this calendar day
+            # The night wraps midnight: start-of-night to day end, then next day to end-of-night.
             seg1_lo = day_start + NIGHT_START_HOUR * steps_per_hour
             seg1_hi = day_start + STEPS_PER_DAY
-            # 2) Start of NEXT calendar day through NIGHT_END_HOUR
             seg2_lo = day_start + STEPS_PER_DAY
             seg2_hi = seg2_lo + NIGHT_END_HOUR * steps_per_hour
             for lo, hi in ((seg1_lo, seg1_hi), (seg2_lo, seg2_hi)):
@@ -484,7 +417,6 @@ class Visualizer:
                 self.buffer.blit(seg_surf, (px_lo, chart.y))
 
     def _draw_bg_zones(self, chart):
-        """Draw colored background zones for BG ranges."""
         if not self.curve_visible[0]:
             return
 
@@ -493,11 +425,11 @@ class Visualizer:
         h = chart.height
 
         zones = [
-            (BG_CLAMP_MIN, 54, (200, 30, 40, 22)),  # Very low — red, down to the dynamics floor
-            (54, 70, (220, 90, 30, 16)),       # Low — amber
-            (70, 180, (90, 200, 50, 14)),      # In range — lime (the safe Grid)
-            (180, 250, (210, 170, 30, 13)),    # High — yellow
-            (250, BG_CLAMP_MAX, (200, 30, 40, 16)),  # Very high — red
+            (BG_CLAMP_MIN, 54, (200, 30, 40, 22)),
+            (54, 70, (220, 90, 30, 16)),
+            (70, 180, (90, 200, 50, 14)),
+            (180, 250, (210, 170, 30, 13)),
+            (250, BG_CLAMP_MAX, (200, 30, 40, 16)),
         ]
 
         for zone_lo, zone_hi, rgba in zones:
@@ -516,7 +448,6 @@ class Visualizer:
         """Draw time grid lines and Y axis labels."""
         start, end, visible_steps = self._visible_range()
 
-        # Determine grid interval based on zoom
         if self.pixels_per_step >= 3:
             interval_steps = 12  # 1 hour
             major_interval = 12 * 6  # 6 hours
@@ -527,11 +458,7 @@ class Visualizer:
             interval_steps = 12 * 6  # 6 hours
             major_interval = STEPS_PER_DAY  # 24 hours
 
-        # Vertical grid lines (time) + a two-row X axis: hour labels on the
-        # first row, the wider "Tue (Day N)" day marker on a second row below it
-        # (in the accent colour), so the day string never collides with the
-        # dense hourly ticks. Hour labels are thinned when the per-tick spacing
-        # is narrower than a label.
+        # The day marker gets its own row so it never collides with hourly ticks; hours are thinned.
         label_y = chart.y + chart.height + 2
         day_y = label_y + self.font_sm.get_linesize()
         hour_label_w = self.font_sm.size("00:00")[0] + self._s(8)
@@ -558,11 +485,8 @@ class Visualizer:
                 draw_text(self.buffer, self.font_sm, f"{DAY_NAMES[dow]} (Day {day_num})",
                           int(px) + 3, day_y, ACCENT)
 
-        # Y axis for visible curves — draw on right side of each curve's area
-        # We'll draw Y labels on the far right
         active_curves = [(i, c) for i, c in enumerate(CURVES) if self.curve_visible[i]]
         if active_curves:
-            # Use the first visible curve for Y axis on the left
             col_w = self._s(65)
             for ci, (idx, curve_def) in enumerate(active_curves):
                 y_min, y_max = curve_def['y_min'], curve_def['y_max']
@@ -571,19 +495,16 @@ class Visualizer:
                 if label_x + self._s(60) > self.win_w:
                     break
 
-                # Y axis ticks
                 n_ticks = 5
                 for ti in range(n_ticks + 1):
                     frac = ti / n_ticks
                     val = y_min + (y_max - y_min) * frac
                     py = chart.y + chart.height * (1 - frac)
 
-                    # Tick line
                     if ci == 0:
                         pygame.draw.line(self.buffer, GRID_COLOR,
                                          (chart.x, int(py)), (chart.x + chart.width, int(py)))
 
-                    # Label — vertically center against the tick
                     if val == int(val):
                         txt = str(int(val))
                     else:
@@ -592,12 +513,10 @@ class Visualizer:
                               label_x, int(py) - self.font_sm.get_height() // 2,
                               curve_def['color'])
 
-                # Curve name at top
                 draw_text(self.buffer, self.font_sm, curve_def['name'][:8],
                           label_x, chart.y - self.font_sm.get_linesize(), curve_def['color'])
 
     def _draw_curves(self, chart):
-        """Draw all visible curves."""
         start, end, _ = self._visible_range()
         if end <= start or self.data is None:
             return
@@ -632,14 +551,10 @@ class Visualizer:
                                     shadow_points, width=1, glow=False)
 
             if len(points) >= 2:
-                # The BG trace is the hero — give it the fullest glow; the rest
-                # carry a lighter halo so the chart doesn't smear into mush.
                 hero = (key == 'bg_observed')
                 draw_glow_lines(self.buffer, color, points, width=2, glow=hero)
 
-            # For BG curve, also draw fill below certain thresholds
             if key == 'bg_observed' and len(points) >= 2:
-                # Highlight lows
                 for j in range(len(points) - 1):
                     step_j = start + j
                     if step_j < len(data) and data[step_j] < 70:
@@ -652,13 +567,11 @@ class Visualizer:
                         pygame.draw.circle(self.buffer, (255, 210, 40), (int(px), int(py)), 2)
 
     def _draw_crosshair(self, chart):
-        """Draw crosshair and tooltip at mouse position."""
         mx, my = pygame.mouse.get_pos()
         if not chart.collidepoint(mx, my):
             self.hovered_step = None
             return
 
-        # Find step under cursor
         step = int(self.scroll_x + (mx - chart.x) / self.pixels_per_step)
         if step < 0 or step >= self.total_steps:
             self.hovered_step = None
@@ -666,10 +579,8 @@ class Visualizer:
 
         self.hovered_step = step
 
-        # Vertical line — dim lime scanline
         pygame.draw.line(self.buffer, (60, 120, 70), (mx, chart.y), (mx, chart.y + chart.height), 1)
 
-        # Tooltip
         tooltip_lines = [format_day_time(step)]
         for i, curve_def in enumerate(CURVES):
             if not self.curve_visible[i]:
@@ -683,13 +594,11 @@ class Visualizer:
                 tooltip_lines.append(
                     f"  true: {self.data[shadow_key][step]:.1f} {curve_def['unit']}")
 
-        # Sick/rare indicators
         if step < len(self.data['is_sick']) and self.data['is_sick'][step]:
             tooltip_lines.append("! SICK")
         if step < len(self.data['is_rare_day']) and self.data['is_rare_day'][step]:
             tooltip_lines.append("! RARE DAY")
 
-        # Draw tooltip box
         tt_line_h = self.font_sm.get_linesize()
         tt_pad_x = self._s(8)
         tt_pad_y = self._s(4)
@@ -707,7 +616,6 @@ class Visualizer:
             color = TEXT_BRIGHT if j == 0 else TEXT_COLOR
             draw_text(self.buffer, self.font_sm, line, tt_x + tt_pad_x, tt_y + tt_pad_y + j * tt_line_h, color)
 
-        # Dots on curves at this step
         for i, curve_def in enumerate(CURVES):
             if not self.curve_visible[i]:
                 continue
@@ -723,14 +631,12 @@ class Visualizer:
                 pygame.draw.circle(self.buffer, TEXT_BRIGHT, (mx, int(py)), 5, 1)
 
     def _draw_header(self):
-        """Draw header bar."""
         pygame.draw.rect(self.buffer, PANEL_COLOR, (self.sidebar_width, 0, self.win_w - self.sidebar_width, self.header_height))
         pygame.draw.line(self.buffer, _dim(ACCENT, 0.35),
                          (self.sidebar_width, self.header_height + 1), (self.win_w, self.header_height + 1), 3)
         pygame.draw.line(self.buffer, ACCENT,
                          (self.sidebar_width, self.header_height), (self.win_w, self.header_height))
 
-        # Current time info — vertically center font_lg in header
         if self.total_steps > 0:
             total_hours = self.total_steps * DT_MINUTES / 60
             total_days = total_hours / 24
@@ -742,11 +648,9 @@ class Visualizer:
                       self.sidebar_width + self._s(15), text_y, TEXT_COLOR)
 
     def _draw_footer(self):
-        """Draw footer bar."""
         footer_y = self.win_h - self.footer_height
         pygame.draw.rect(self.buffer, PANEL_COLOR, (0, footer_y, self.win_w, self.footer_height))
 
-        # Scrollbar — centered vertically inside the footer, height scales with text
         chart = self._chart_rect()
         if self.total_steps > 0:
             sb_h = max(8, self._s(14))
@@ -770,7 +674,6 @@ class Visualizer:
         self._draw_bg_zones(chart)
         self._draw_grid(chart)
 
-        # Chart border — lime-glow frame around the Grid
         draw_glow_rect(self.buffer, ACCENT, chart)
 
         self._draw_curves(chart)
@@ -781,12 +684,9 @@ class Visualizer:
         self._draw_screenshot_toast()  # always last — overlays everything
 
     def _draw_screenshot_toast(self):
-        """Centered, self-dismissing 'screenshot saved' modal with a lime frame.
+        """Centered 'screenshot saved' modal; fades over the final SCREENSHOT_TOAST_FADE seconds.
 
-        Kept out of the saved PNG by clearing screenshot_msg before the capture
-        re-render (see the K_s handler). Fades over the final SCREENSHOT_TOAST_FADE
-        seconds; the run loop keeps redrawing while it is live so it animates and
-        then clears without needing user input.
+        The K_s handler clears screenshot_msg before its capture render, so the PNG never has it.
         """
         if self.screenshot_msg is None:
             return
@@ -817,7 +717,6 @@ class Visualizer:
         ty += title_surf.get_height() + line_gap
         toast.blit(path_surf, ((w - path_surf.get_width()) // 2, ty))
 
-        # Trailing fade: scale the whole toast's alpha down uniformly.
         if remaining < SCREENSHOT_TOAST_FADE and SCREENSHOT_TOAST_FADE > 0:
             alpha = max(0, int(255 * remaining / SCREENSHOT_TOAST_FADE))
             toast.fill((255, 255, 255, alpha), special_flags=pygame.BLEND_RGBA_MULT)
@@ -825,12 +724,10 @@ class Visualizer:
         self.buffer.blit(toast, ((self.win_w - w) // 2, (self.win_h - h) // 2))
 
     def run(self):
-        """Main loop."""
         running = True
         scroll_speed = 20
-        
-        # ADDED: Flag to track if the screen actually needs to be updated
-        needs_redraw = True 
+
+        needs_redraw = True
 
         while running:
             self.clock.tick(60)
@@ -893,11 +790,7 @@ class Visualizer:
                     elif event.key == pygame.K_s:
                         fname = f"t1dm_seed{self.seed}_{int(time.time())}.png"
                         path = os.path.abspath(fname)
-                        # Re-render a clean frame with the toast suppressed so the
-                        # confirmation modal never lands in the saved PNG (even if
-                        # a prior toast is still on screen). convert(24) drops any
-                        # per-pixel alpha the buffer picked up from SRCALPHA zone
-                        # blits, so the file is always opaque.
+                        # Render without the toast; convert(24) drops alpha so the PNG is opaque.
                         self.screenshot_msg = None
                         self._render_scene()
                         pygame.image.save(self.buffer.convert(24), fname)
@@ -909,35 +802,27 @@ class Visualizer:
                     self.scroll_x -= event.y * scroll_speed
                     self.scroll_x = max(0, min(self.total_steps - 10, self.scroll_x))
 
-            # Keyboard scrolling (continuous)
             keys = pygame.key.get_pressed()
             if keys[pygame.K_LEFT]:
                 self.scroll_x = max(0, self.scroll_x - scroll_speed)
-                needs_redraw = True # Trigger redraw while holding key
+                needs_redraw = True
             if keys[pygame.K_RIGHT]:
                 self.scroll_x = min(max(0, self.total_steps - 10), self.scroll_x + scroll_speed)
-                needs_redraw = True # Trigger redraw while holding key
+                needs_redraw = True
 
-            # Keep redrawing while the screenshot modal is live so it fades and
-            # then clears on its own, without waiting for the next user event.
+            # Keep redrawing while the toast is live so it fades without a user event.
             if self.screenshot_msg is not None:
                 needs_redraw = True
 
-            # === ONLY DRAW IF SOMETHING CHANGED ===
             if needs_redraw:
                 self._render_scene()
 
                 self.screen.blit(self.buffer, (0, 0))
                 pygame.display.flip()
 
-                # Reset flag so we don't draw next frame unless needed
                 needs_redraw = False
 
         pygame.quit()
-
-# ============================================================================
-# ENTRY POINT
-# ============================================================================
 
 if __name__ == '__main__':
     import argparse
@@ -971,10 +856,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     viz = Visualizer()
-    # Re-init with the requested seed/initial-BG so the displayed window starts
-    # in the requested state. We discard the auto-generated default-seed window
-    # and rebuild from scratch: simulator with seed → 24h warmup → optional BG
-    # override → generate the first displayed day.
+    # Rebuild from scratch: the constructor already generated a default-seed window.
     if args.seed != 42 or args.bg is not None:
         viz.seed = args.seed
         viz.sim = T1DMSimulator(seed=args.seed)
@@ -988,9 +870,7 @@ if __name__ == '__main__':
     if args.hours > 24:
         viz._generate(args.hours - 24)
     elif args.hours < 24:
-        # The constructor always generates a 24h window; for a shorter request,
-        # rebuild from scratch and generate exactly args.hours (a bare
-        # _generate(args.hours - 24) would pass a negative step count).
+        # The constructor generates 24h; _generate(args.hours - 24) would be negative, so rebuild.
         viz.sim = T1DMSimulator(seed=viz.seed)
         viz.data = None
         viz.total_steps = 0

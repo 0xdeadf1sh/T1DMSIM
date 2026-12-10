@@ -16,10 +16,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cache_simulator as cs  # noqa: E402
 
 
-# ---------------------------------------------------------------------------
-# Pure-function unit tests (fast, no simulation)
-# ---------------------------------------------------------------------------
-
 def test_kovatchev_numerators_match_reference():
     rng = np.random.default_rng(0)
     bg = rng.uniform(40, 400, size=5000)
@@ -72,10 +68,7 @@ def test_load_baseline_missing_returns_none():
     assert cs._load_baseline_stats("/no/such/stats.json") is None
 
 
-# ---------------------------------------------------------------------------
-# End-to-end build tests (small pools; use the real diff/stats.json baseline)
-# ---------------------------------------------------------------------------
-
+# End-to-end builds on small pools, against the real diff/stats.json baseline.
 def _build(tmp_path, name, **kw):
     defaults = dict(
         # 24 h of warmup: a shorter lead-in leaves the 333 min Sg transient in the pool.

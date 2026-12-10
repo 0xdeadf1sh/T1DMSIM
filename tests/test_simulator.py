@@ -1,14 +1,4 @@
-"""
-Tests for T1DMSimulator core behavior.
-
-Verifies:
-- Reproducibility: same seed → identical output
-- BG stays within clamped bounds
-- Meals produce BG rises; insulin produces BG drops
-- generate_hours returns consistent shapes
-- Weekday/weekend/holiday tracking works
-- Alcohol and stress effects are applied
-"""
+"""Simulator core: reproducibility, BG bounds, calendar, bolus PK, hypo rescue, curve injection."""
 
 import numpy as np
 import pytest
@@ -49,12 +39,9 @@ class TestReproducibility:
         assert not np.array_equal(data1['bg'], data2['bg'])
 
     def test_reseed_matches_fresh_instance(self):
-        """reseed() produces the same output as a fresh instance.
+        """reseed() produces the same output as a fresh instance, over the full output dict.
 
-        Compares the full output dict — bg alone is not sufficient because
-        per-step IS drift can diverge by ~1.8% from a leaked prior-patient
-        state and still produce near-identical BG due to small basal
-        contributions per step.
+        bg alone misses a leaked prior-patient state: IS drift diverges ~1.8% with near-equal BG.
         """
         seed = 17
         sim_fresh = T1DMSimulator(seed=seed)
@@ -93,15 +80,12 @@ class TestMealAndInsulinEffect:
     def test_meal_raises_bg(self):
         """Injecting a large carb curve into an otherwise quiet simulation raises BG."""
         sim = T1DMSimulator(seed=5, initial_bg=120.0)
-        # Advance a few steps to stabilize
         for _ in range(10):
             sim.generate()
 
         bg_before = sim.state.bg
-        # Inject a 60g fast carb curve via the public inject_curve API
         carb_curve = gamma_curve(60.0, *gi_gamma_params(RESCUE_CARB_GI))
         sim.inject_curve(carb_curve, sim.state.current_idx, 'carb', 'Test meal')
-        # Run for 60 minutes (12 steps)
         for _ in range(12):
             sim.generate()
 
@@ -116,7 +100,6 @@ class TestMealAndInsulinEffect:
             sim.generate()
 
         bg_before = sim.state.bg
-        # Inject 10U bolus via the public inject_curve API
         bolus_curve = gamma_curve(10.0, *bolus_pk_for_dose(10.0))
         sim.inject_curve(bolus_curve, sim.state.current_idx, 'insulin', 'Test bolus')
         for _ in range(24):  # 2 hours
@@ -155,7 +138,6 @@ class TestWeekdayWeekend:
     def test_day_of_week_cycles(self):
         """day_of_week increments correctly through the week."""
         sim = T1DMSimulator(seed=0)
-        # Generate 7 days worth of steps; check day_of_week at each day boundary
         seen_days = set()
         for _ in range(7 * 288):
             step = sim.generate()
@@ -183,7 +165,6 @@ class TestHolidays:
     def test_holiday_count_within_range(self):
         """Number of holidays per year is within configured range."""
         sim = T1DMSimulator(seed=7)
-        # Year 0: days 0-364
         year0_holidays = {d for d in sim._holiday_set if 0 <= d < 365}
         assert PUBLIC_HOLIDAYS_PER_YEAR_MIN <= len(year0_holidays) <= PUBLIC_HOLIDAYS_PER_YEAR_MAX, (
             f"Year 0 has {len(year0_holidays)} holidays, expected "
@@ -194,9 +175,7 @@ class TestHolidays:
         sim = T1DMSimulator(seed=10)
         year0_holidays = sorted(d for d in sim._holiday_set if 0 <= d < 365)
         if len(year0_holidays) >= 4:
-            # Check that last holiday is not in first quarter
             assert max(year0_holidays) > 91, "All holidays are in the first quarter"
-            # Check that first holiday is not in last quarter
             assert min(year0_holidays) < 274, "All holidays are in the last quarter"
 
 
@@ -234,11 +213,10 @@ class TestBolusPKForDose:
 
 
 class TestRuleOfFifteenRecheck:
-    """Carbs-on-board gating of repeat rescues — the recheck half of rule-of-15.
+    """Carbs-on-board gating of repeat rescues, the recheck half of rule-of-15.
 
-    The refractory timer supplies the waiting; this supplies the "and only
-    re-dose if still low". Without it a deep low cascades into a dose every
-    10 minutes, blind to the glucose already absorbing.
+    The refractory timer supplies the wait; this supplies "re-dose only if still low".
+    Without it a deep low cascades into a dose every 10 minutes.
     """
 
     def _low_patient(self, competence):
@@ -331,7 +309,6 @@ class TestHypoFollowupSnack:
         """A high-skill patient should get a followup slow-carb curve."""
         sim = T1DMSimulator(seed=0)
         p = sim.patient
-        # Force skill above the threshold
         p.attentiveness = 0.9
         p.dosing_competence = 0.9
         new_curves = self._trigger_correction(sim)
@@ -359,9 +336,7 @@ class TestHypoFollowupSnack:
         import simulator as _sim
 
         def run(seed: int, with_followup: bool) -> np.ndarray:
-            # Toggle ONLY the follow-up snack (via its carb fraction), holding
-            # the patient and skill fixed — comparing high- vs low-skill patients
-            # confounds the snack with every other skill-dependent behaviour.
+            # Toggle only the snack via its carb fraction; patient and skill stay fixed.
             _saved = _sim.HYPO_FOLLOWUP_FRACTION
             _sim.HYPO_FOLLOWUP_FRACTION = _saved if with_followup else 0.0
             try:
@@ -369,8 +344,7 @@ class TestHypoFollowupSnack:
                 p = sim.patient
                 p.attentiveness = 0.9  # above HYPO_FOLLOWUP_SKILL_THRESHOLD so the snack is eaten
                 p.dosing_competence = 0.9
-                # Isolate the snack's effect from the always-on glucose-
-                # effectiveness mean-reversion, which would clear the lift.
+                # Glucose-effectiveness mean-reversion would clear the snack's lift.
                 p.glucose_effectiveness = 0.0
                 return _run_body(sim)
             finally:
@@ -397,9 +371,7 @@ class TestHypoFollowupSnack:
                 bgs.append(float(step['bg']))
             return np.array(bgs)
 
-        # Average the effect over several seeds — the lift is a population
-        # tendency, not a single-realization guarantee, so a per-seed threshold
-        # is fragile to any RNG-stream change.
+        # The lift is a population tendency, so a per-seed bound is fragile to RNG changes.
         seeds = [3, 5, 11, 17, 23, 29]
         lifts, min_gains = [], []
         for sd in seeds:
@@ -408,12 +380,10 @@ class TestHypoFollowupSnack:
             lifts.append(bgs_with.mean() - bgs_without.mean())
             min_gains.append(bgs_with.min() - bgs_without.min())
 
-        # With-followup trace should be higher on average over the 2h window:
-        # the followup tail keeps glucose flowing while the rescue burst fades.
+        # The followup tail keeps glucose flowing while the rescue burst fades.
         assert np.mean(lifts) > 3.0, (
             f"followup did not lift the post-correction trace meaningfully: "
             f"mean lift over seeds = {np.mean(lifts):.1f} mg/dL (per-seed {[round(x,1) for x in lifts]})")
-        # And the minimum dip should be less severe with followup, on average.
         assert np.mean(min_gains) > 0.0, (
             f"followup did not raise the post-correction minimum: "
             f"mean min-gain over seeds = {np.mean(min_gains):.1f}")
@@ -506,10 +476,7 @@ class TestBolusPKForDoseIntegration:
             f"only {len(calls)} bolus_pk_for_dose calls in 48h — "
             "simulator may be bypassing the dose-dependent PK helper")
 
-        # If the run produced clearly different doses, the helper must have
-        # responded with non-decreasing duration. (The unit-level monotonicity
-        # is already pinned by TestBolusPKForDose; this catches the case where
-        # the simulator stops calling the helper and falls back to a constant.)
+        # Catches a fall back to a constant duration (unit level: TestBolusPKForDose).
         by_dose = sorted(calls)
         if by_dose[-1][0] / max(by_dose[0][0], 1e-9) > 2.0:
             small_dur = by_dose[0][1][2]
@@ -521,11 +488,10 @@ class TestBolusPKForDoseIntegration:
 
 
 class TestBasalInjectionCadence:
-    """Basal injection cadence must equal patient.basal_dose_interval_hours.
+    """Basal injection cadence equals patient.basal_dose_interval_hours.
 
-    Real glargine and degludec are dosed once daily, so the cadence is 24h
-    regardless of the analogue's PK action duration (73h, 101h, 133h). Each once-daily dose delivers the full 24h basal_dose, keeping the
-    24h-average insulin delivery aligned with `basal_dose`.
+    Glargine and degludec are dosed once daily whatever their PK duration (73h, 101h, 133h);
+    each dose delivers the full 24h basal_dose.
     """
 
     def test_basal_cadence_matches_patient_duration(self):
@@ -544,8 +510,7 @@ class TestBasalInjectionCadence:
 
             sim.inject_curve = capturing_inject
 
-            # 14 days covers ~14 injections for an 18h patient, ~11 for a 30h
-            # patient — plenty of samples for a robust median.
+            # 14 days gives ~11-14 injections, enough for a robust median.
             sim.generate_hours(14 * 24)
 
             assert len(basal_indices) >= 8, (
@@ -554,8 +519,7 @@ class TestBasalInjectionCadence:
 
             spacings_steps = np.diff(sorted(basal_indices))
             median_spacing_h = float(np.median(spacings_steps)) * DT_MINUTES / 60.0
-            # Per-dose ±30 min jitter + max(current_idx, ...) clamp can drift
-            # individual spacings; the median should still land within 1.5h.
+            # Jitter and the current_idx clamp skew single spacings; the median stays within 1.5h.
             assert abs(median_spacing_h - sim.patient.basal_dose_interval_hours) < 1.5, (
                 f"seed={seed}: median basal spacing {median_spacing_h:.2f}h "
                 f"!= patient.basal_dose_interval_hours "
@@ -563,16 +527,13 @@ class TestBasalInjectionCadence:
 
 
 class TestInjectCurveUpdatesTotals:
-    """CLAUDE.md: 'Use inject_curve() (not state.active_curves.append) whenever
-    inserting curves from outside generate().' Raw append leaves the
-    pre-accumulated _carb/_basal/_bolus totals stale, so per-step
+    """CLAUDE.md: use inject_curve(), not state.active_curves.append, outside generate().
+
+    A raw append leaves the pre-accumulated _carb/_basal/_bolus totals stale, so per-step
     reads silently drop the contribution. This test pins that contract."""
 
     def test_inject_curve_changes_bg_response(self):
-        """A carb curve injected via inject_curve must visibly raise BG;
-        the same curve appended raw to active_curves must NOT (because the
-        totals arrays — which drive the per-step reads — stay untouched)."""
-        # Path A: use inject_curve
+        """An injected carb curve visibly raises BG; the same curve appended raw does not."""
         sim_a = T1DMSimulator(seed=11, initial_bg=120.0)
         for _ in range(10):
             sim_a.generate()
@@ -583,7 +544,6 @@ class TestInjectCurveUpdatesTotals:
             sim_a.generate()
         delta_a = sim_a.state.bg - bg_before_a
 
-        # Path B: raw append (the contract violation)
         sim_b = T1DMSimulator(seed=11, initial_bg=120.0)
         for _ in range(10):
             sim_b.generate()
@@ -598,9 +558,7 @@ class TestInjectCurveUpdatesTotals:
             sim_b.generate()
         delta_b = sim_b.state.bg - bg_before_b
 
-        # Path A should produce a real BG rise; path B should not (because the
-        # carb contribution is read from _carb_totals, which raw append doesn't
-        # update). This is the bug-class the CLAUDE.md warning prevents.
+        # Per-step reads come from _carb_totals, which a raw append never updates.
         assert delta_a > delta_b + 10.0, (
             f"inject_curve effect (Δ={delta_a:+.1f}) should clearly exceed "
             f"raw-append effect (Δ={delta_b:+.1f}). Either the totals arrays "

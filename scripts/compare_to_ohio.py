@@ -1,14 +1,7 @@
-"""Compare simulator output against the OhioT1DM real-world CGM dataset.
+"""Compare simulator output with the OhioT1DM CGM dataset: pooled per-metric table, top gaps.
 
-Prints a pooled per-metric comparison plus a top-gaps ranking. Useful for
-checking how close the synthetic data is to a real T1D cohort after a
-tuning change.
-
-Run from the repo root with the project venv:
-
-    venv/bin/python scripts/compare_to_ohio.py
-
-Reads OhioT1DM data from ./datasets/ohiot1dm/*.xml (gitignored, non-redistributable).
+Run from the repo root: venv/bin/python scripts/compare_to_ohio.py
+Reads ./datasets/ohiot1dm/*.xml (gitignored, non-redistributable).
 """
 import os
 import sys
@@ -88,7 +81,6 @@ def regularize(rows, step_min: int = STEP_MIN):
     return np.array(out_t), np.array(out_v)
 
 
-# ---------- Stat blocks ----------
 def basic_stats(bg):
     bg = bg[~np.isnan(bg)]
     if len(bg) == 0:
@@ -213,7 +205,6 @@ def stat_block(times, bg) -> dict:
     return out
 
 
-# ---------- Pipelines ----------
 def run_ohio() -> dict:
     pts = load_ohio()
     per = {}

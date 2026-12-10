@@ -22,10 +22,6 @@ import cache_simulator as cs  # noqa: E402
 NORM_KEYS = ("bg_absolute", "carb_intake", "insulin_combined")
 
 
-# ---------------------------------------------------------------------------
-# Pure-function unit tests (fast, no simulation)
-# ---------------------------------------------------------------------------
-
 def test_norm_bg_risk_matches_reference():
     from simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     rng = np.random.default_rng(0)
@@ -34,8 +30,7 @@ def test_norm_bg_risk_matches_reference():
     g = np.clip(bg.astype(np.float64), BG_CLAMP_MIN, BG_CLAMP_MAX)
     ref = cs.NORM_BG_RISK_SCALE * (np.log(g) ** cs.NORM_BG_RISK_POWER - cs.NORM_BG_RISK_OFFSET)
     assert np.allclose(got, ref, atol=1e-12)
-    # Anchor points are a property of the constants, NOT of the clamp rails:
-    # f(40) = -sqrt(10), f(400) = +sqrt(10) hold whatever BG_CLAMP_MIN is.
+    # The anchors f(40) = -sqrt(10), f(400) = +sqrt(10) hold for any BG_CLAMP_MIN.
     assert cs._norm_bg_risk(np.array([40.0]))[0] == pytest.approx(-np.sqrt(10.0), abs=1e-6)
     assert cs._norm_bg_risk(np.array([400.0]))[0] == pytest.approx(+np.sqrt(10.0), abs=1e-6)
     # The floor sits below the lower anchor, so risk space is asymmetric.
@@ -44,8 +39,7 @@ def test_norm_bg_risk_matches_reference():
 
 
 def test_norm_bg_risk_is_not_clinical_kovatchev():
-    # The clinical LBGI/HBGI constants (1.509 / 5.381) must stay untouched and
-    # are distinct from the re-anchored model risk-space constants.
+    # The clinical LBGI/HBGI constants (1.509 / 5.381) differ from the re-anchored model ones.
     assert cs.NORM_BG_RISK_SCALE != 1.509
     assert cs.NORM_BG_RISK_OFFSET != 5.381
     f = 1.509 * (np.log(120.0) ** 1.084 - 5.381)
@@ -58,12 +52,8 @@ def test_finalize_norm_stats_sample_std():
                            "sum_sq": float((x * x).sum()), "n": x.size}}
     d = cs._finalize_norm_stats(acc)
     assert d["bg_absolute"]["mean"] == pytest.approx(x.mean())
-    assert d["bg_absolute"]["std"] == pytest.approx(np.std(x, ddof=1))  # sample std
+    assert d["bg_absolute"]["std"] == pytest.approx(np.std(x, ddof=1))
 
-
-# ---------------------------------------------------------------------------
-# End-to-end build test (tiny pool)
-# ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def built_cache(tmp_path_factory):

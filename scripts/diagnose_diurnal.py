@@ -1,10 +1,6 @@
-"""
-Phase-1 diagnostic for the dinner-peak / nocturnal-low / late-dawn / hypo-count
-chain. Decomposes 30 seeds × 70 days into per-hour means of BG, insulin, carbs,
-HGO, and glucose_in/out; histograms hypo-episode start times; and partitions
-the dawn curve on overnight BG so we can tell whether the late dawn peak is a
-bounce-from-low artefact or an independent timing problem.
+"""Phase-1 diagnostic for the dinner-peak / nocturnal-low / late-dawn / hypo-count chain.
 
+Per-hour means over 30 seeds x 70 days, hypo start hours, and the dawn curve split on overnight BG.
 Usage: python scripts/diagnose_diurnal.py [--seeds N] [--days D]
 """
 
@@ -17,8 +13,8 @@ import numpy as np
 from simulator import T1DMSimulator, DT_MINUTES
 
 
-STEPS_PER_HOUR = 60 // DT_MINUTES        # 12
-STEPS_PER_DAY = 24 * STEPS_PER_HOUR      # 288
+STEPS_PER_HOUR = 60 // DT_MINUTES
+STEPS_PER_DAY = 24 * STEPS_PER_HOUR
 
 
 def episode_starts(bg, threshold=70, below=True, min_minutes=15):
@@ -70,14 +66,12 @@ def main():
     hypo_start_hours = np.zeros(24, dtype=int)
     hyper_start_hours = np.zeros(24, dtype=int)
 
-    # Conditional on BG at 03:00
     bg_lowstart_sums = np.zeros(24)
     bg_highstart_sums = np.zeros(24)
     n_lowstart = 0
     n_highstart = 0
     LOWSTART_THRESH = 130.0  # BG at 03:00 below this counts as a "nocturnal-low" day
 
-    # Dinner-window energy budget
     dwin_in, dwin_out, dwin_drop = [], [], []
 
     print(f"Running {args.seeds} seeds × {args.days} days "
@@ -88,7 +82,6 @@ def main():
         bg = d['bg']
         hod_int = d['hour_of_day'].astype(int)
 
-        # Per-hour accumulation (vectorized via np.add.at)
         np.add.at(bg_sums,      hod_int, bg)
         np.add.at(insulin_sums, hod_int, d['total_insulin'])
         np.add.at(basal_sums,   hod_int, d['basal_insulin'])
@@ -104,7 +97,6 @@ def main():
         for i in episode_starts(bg, threshold=180, below=False, min_minutes=15):
             hyper_start_hours[hod_int[i]] += 1
 
-        # Conditional dawn curve + dinner window
         n_days = len(bg) // STEPS_PER_DAY
         for di in range(n_days):
             s = di * STEPS_PER_DAY
@@ -118,7 +110,6 @@ def main():
                 continue
             bg_at_03 = float(day_bg[h03].mean())
 
-            # Build the day's 24-hour profile
             day_profile = np.zeros(24)
             for h in range(24):
                 m = (day_hod == h)

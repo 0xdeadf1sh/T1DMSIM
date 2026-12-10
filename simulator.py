@@ -12,98 +12,68 @@ import numpy as np
 
 import padova
 
-# ============================================================================
-# GLOBAL SIMULATION PARAMETERS (tweak these freely)
-# ============================================================================
-
-# Time resolution
-DT_MINUTES = 5  # Time step in minutes
-STEPS_PER_DAY = 24 * 60 // DT_MINUTES  # 288 steps per day
+DT_MINUTES = 5
+STEPS_PER_DAY = 24 * 60 // DT_MINUTES
 
 # Lead-in every consumer discards, for the reactive basal adjuster to settle; whole days.
 SIMULATOR_WARMUP_HOURS = 48.0
 
-# Skill correlation
-SKILL_CORRELATION = 0.7  # Off-diagonal correlation in skill covariance matrix
-SKILL_VARIANCE = 0.6  # [HIVAR 2x] 0.3→0.6 — wider skill spread
-SKILL_MIN = 0.15  # [HIVAR 2x] 0.25→0.15 — low-skill floor
-SKILL_MAX = 0.98  # [HIVAR 2x] 0.95→0.98 — high-skill ceiling
+SKILL_CORRELATION = 0.7  # off-diagonal of the skill covariance
+SKILL_VARIANCE = 0.6
+SKILL_MIN = 0.15
+SKILL_MAX = 0.98
 
-# Wake/sleep. [FIT] = fitted to MetaboNet and literature priors by diff/fit_behaviour.py
+# [FIT] = fitted to MetaboNet and literature priors by diff/fit_behaviour.py
 WAKE_TIME_MEAN_HOURS = 7.35  # [FIT] hours from midnight
 WAKE_TIME_SIGMA_BASE = 0.55  # [FIT]
 SLEEP_DURATION_MEAN_HOURS = 7.83  # [FIT]
 SLEEP_DURATION_SIGMA_HOURS = 1.77  # [FIT]
 
-# Meals
-MEALS_BASE = 4  # [GE-FIX] 3→4 — added a mid-afternoon eating occasion (see MEAL_TIME_OFFSETS_HOURS) to fill the lunch->dinner gap that left the afternoon BG sagging ~15 mg/dL below Ohio; heavy meal-timing jitter keeps it aperiodic (real forcing, not a deterministic daily bump)
+MEALS_BASE = 4  # one per MEAL_TIME_OFFSETS_HOURS slot
 MEALS_EXTRA_LAMBDA = 1.92  # [FIT] extra meals Poisson lambda, scaled by (1 - s1)
 MEAL_TIME_OFFSETS_HOURS = [0.5, 4.74, 9.08, 11.89]  # [FIT] breakfast, lunch, snack, dinner
 MEAL_TIME_JITTER_BASE_MIN = 30.1  # [FIT]
 MEAL_CARB_MEANS = [39.7, 72.1, 25.8, 60.2]  # [FIT] breakfast, lunch, afternoon snack, dinner
 MEAL_CARB_SIGMA = 11.9  # [FIT] per-meal spread; between-patient spread is meal_appetite
-MEAL_CARB_DISCIPLINE_SCALE = 0.7  # How much s1 reduces carb intake
-# [OHIO-CARB] Per-patient multiplicative appetite: a lognormal "how much this
-# person eats" trait, orthogonal to skill (discipline already trims carbs via
-# MEAL_CARB_DISCIPLINE_SCALE). Lognormal gives median 1.0 with a right tail, so
-# the population carbs/day picks up Ohio's right skew (mean 194 > median 163) and
-# its wide between-patient spread (sd ~90, range ~90-373) that per-meal noise
-# cannot supply. Applied to carb AMOUNT only, never meal count/timing, so the
-# ACF-relevant meal shocks are untouched.
+MEAL_CARB_DISCIPLINE_SCALE = 0.7  # how much s1 reduces carb intake
+# Lognormal per-patient multiplier on meal grams only, never on meal count or timing.
 MEAL_APPETITE_LOG_SIGMA = 0.43  # [FIT] between-patient appetite spread (lognormal sigma)
-MEAL_APPETITE_CLIP = (0.45, 2.05)  # [OHIO-CARB] clip the lognormal tails (smallest/largest eaters ~90 / ~370+ g/day)
-MEAL_CARB_SCALE = 1.08  # [OHIO-CARB] global fine-tune on all meal carb amounts to land the population mean on Ohio (~194 g/day)
+MEAL_APPETITE_CLIP = (0.45, 2.05)  # smallest / largest eaters ~90 / ~370 g/day
+MEAL_CARB_SCALE = 1.08  # global trim on every meal amount; population mean ~194 g/day (Ohio)
 SNACK_CARB_MEAN = 22.9  # [FIT]
-SNACK_CARB_SIGMA = 20.0  # [HIVAR 2x] 10.0→20.0 — unused by generation
+SNACK_CARB_SIGMA = 20.0  # unused by generation
 
-# Every carb curve is the SPEC/invariants.md §5 GI gamma (gi_gamma_params).
-# Per-patient mean meal GI falls with s1 from MAX to MAX - SPAN; each meal draws around it.
+# GI gamma per SPEC/invariants.md §5; mean meal GI falls with s1 from MAX to MAX - SPAN.
 MEAL_GI_MEAN_MAX = 70.0
 MEAL_GI_DISCIPLINE_SPAN = 20.0
 MEAL_GI_SIGMA = 12.0
 RESCUE_CARB_GI = 100.0  # glucose tablets / juice
 
-# Slow-tail follow-up snack after a hypo correction (clinical "rule-of-15 plus snack").
-# Damps the recurrent dip 60-90 min later when fast carbs are gone but the meal bolus is
-# still acting. Skill-gated: only attentive patients remember the follow-up.
+# Slow-carb snack after a rescue, to damp the recurrent dip while the meal bolus still acts.
 HYPO_FOLLOWUP_FRACTION = 0.0       # [FIT] fraction of the rescue dose eaten as slow carbs
 HYPO_FOLLOWUP_GI = 20.0            # peak ~80 min, 6 h tail
-HYPO_FOLLOWUP_SKILL_THRESHOLD = 0.30  # Most patients eat the follow-up; only the very lowest-skill skip it.
+HYPO_FOLLOWUP_SKILL_THRESHOLD = 0.30  # patients below this skill skip the follow-up
 
 # Time-varying insulin resistance: a multiplier dividing Padova's Vmx and kp3 (see _step_padova).
-IS_DAILY_DRIFT_SIGMA = 0.2  # [HIVAR 2x] 0.1→0.2 — day-to-day sensitivity drift
-IS_FAST_NOISE_SIGMA = 0.0  # [MINNOISE] step-to-step insulin-resistance noise minimized to zero
-IS_DAWN_PHASE_DAILY_SIGMA = 3.0  # [HIVAR 2x] 1.5→3.0 — dawn-timing scatter
-IS_DRIFT_TRANSITION_HOURS = 4.0  # Smooth blend across midnight from prev to today's drift/phase
+IS_DAILY_DRIFT_SIGMA = 0.2
+IS_FAST_NOISE_SIGMA = 0.0
+IS_DAWN_PHASE_DAILY_SIGMA = 3.0  # hours
+IS_DRIFT_TRANSITION_HOURS = 4.0  # blend across midnight from the previous day's drift and phase
 
-# Insulin sensitivity diurnal components (multiple peaks). All amplitudes are
-# deviations from a baseline IS of 1.0. Real CGM shows a strong dawn rise
-# peaking ~8am driven mainly by cortisol-mediated IR + dawn HGO surge; a
-# milder evening cortisol peak; and lowest BG around 11pm-2am during deep
-# sleep when IS is highest.
-IS_MORNING_PEAK_HOUR = 7.5    # Morning resistance peak
-IS_MORNING_AMPLITUDE = 0.05   # Cut from 0.30: at the old value, insulin was 30% less
-                              # effective during the breakfast-absorption window, which
-                              # stacked with the widened dawn HGO surge to drive a +37 mg/dL
-                              # morning-peak overshoot vs Ohio. Real morning cortisol-driven
-                              # IR is closer to 5-15%; 0.30 was a relic of when the model
-                              # needed exaggerated morning IR to compensate for absent
-                              # dawn-HGO. With the dawn HGO surge now doing that work,
-                              # IS_MORNING_AMPLITUDE can return to a physiologic baseline.
-IS_EVENING_PEAK_HOUR = 20.0   # Evening resistance peak
-IS_EVENING_AMPLITUDE = 0.0    # Zeroed. Real cohorts show no evening BG bulge; the previous
-                              # 0.08 made insulin 8% less effective at hour 20, slowing dinner
-                              # clearance precisely when we needed it fastest.
-IS_NIGHT_DIP_HOUR = 2.0       # Nighttime sensitivity peak (low resistance)
-IS_NIGHT_DIP_AMPLITUDE = 0.15 # How much more sensitive at night
+# Diurnal insulin-resistance components, as deviations from a baseline IS of 1.0.
+IS_MORNING_PEAK_HOUR = 7.5
+IS_MORNING_AMPLITUDE = 0.05   # morning cortisol-driven IR is 5-15%
+IS_EVENING_PEAK_HOUR = 20.0
+IS_EVENING_AMPLITUDE = 0.0    # real cohorts show no evening BG bulge
+IS_NIGHT_DIP_HOUR = 2.0
+IS_NIGHT_DIP_AMPLITUDE = 0.15
 
-# Illness
-ILLNESS_PROBABILITY_BASE = 0.06  # Per-day probability of getting sick
-ILLNESS_HEALTH_WEIGHT = 0.8  # How much s4 reduces illness probability
-ILLNESS_RECOVERY_PROB = 0.2  # Geometric distribution parameter
-ILLNESS_IS_FACTOR_MIN = 1.25  # [HIVAR 2x] 1.3→1.25 — illness IR range
-ILLNESS_IS_FACTOR_MAX = 3.0  # [HIVAR 2x] 2.5→3.0 — illness IR range
-ILLNESS_IS_RAMP_RATE = 0.4  # How fast illness IS factor changes per day (0 to 1)
+ILLNESS_PROBABILITY_BASE = 0.06  # per day
+ILLNESS_HEALTH_WEIGHT = 0.8  # how much s4 reduces illness probability
+ILLNESS_RECOVERY_PROB = 0.2  # geometric distribution parameter
+ILLNESS_IS_FACTOR_MIN = 1.25  # illness IR multiplier range
+ILLNESS_IS_FACTOR_MAX = 3.0
+ILLNESS_IS_RAMP_RATE = 0.4  # how fast the illness IS factor changes per day (0 to 1)
 
 # Therapy settings: errors around the ideal ones padova.therapy derives
 BASAL_DOSE_REL_SIGMA = 0.19  # [FIT] relative basal-dose error, x (1.5 - s3)^2.5
@@ -114,40 +84,23 @@ PADOVA_GI_FACTOR_CLIP = (0.5, 2.0)
 PADOVA_REF_BOLUS_ANALOGUE = "aspart"  # analogue whose speed Padova's own ka1/ka2/kd represent
 ICR_MISTUNE_LOG_SIGMA = 0.069  # [FIT] lognormal error of the prescribed ICR around the derived one
 CF_MISTUNE_LOG_SIGMA = 0.066   # [FIT] same for the correction factor
-BASAL_DOSE_COMPETENCE_NOISE = 0.1  # [HIVAR 2x] 0.05→0.1 — day-to-day basal-dose noise
-                                    # Tightened from 0.15: real intra-individual basal CV is 5-15%
-                                    # for modern long-acting analogues (glargine ~12%, degludec ~6%),
-                                    # not 20-30%. Larger values produced visible "uneven hill" basal
-                                    # traces from dose-to-dose magnitude swings.
-BASAL_DURATION_HOURS = 73.0  # Test ref (glargine U100); per-patient uses BASAL_VARIANTS.
-BASAL_MISS_PROB_BASE = 0.02  # Base probability of fully skipping a basal dose. Lowered from
-                              # 0.10: at the legacy rate even high-skill patients missed ~1%, and
-                              # low-skill patients missed ~35%, producing long full-cadence zero
-                              # gaps in the basal trace. Real T1D MDI patients fully skip <3% of
-                              # long-acting doses; "missed" doses are usually delayed by a few
-                              # hours, not skipped (the PK overlap below absorbs short delays).
-BASAL_MISS_SKILL_SCALE = 5.0  # How much skills reduce miss probability
-BASAL_CORRECTION_MAX_ADJUSTMENT = 0.22  # Max % a patient will adjust basal vs base dose in one day.
-                                        # Set wide enough that under-dosed IR patients can break out of
-                                        # stuck-high streaks (lower caps left mean BG > 200 mg/dL for
-                                        # weeks at a time even averaging over 7 days).
+BASAL_DOSE_COMPETENCE_NOISE = 0.1  # real intra-individual basal CV is 5-15%
+BASAL_DURATION_HOURS = 73.0  # test ref (glargine U100); per-patient uses BASAL_VARIANTS
+BASAL_MISS_PROB_BASE = 0.02  # real MDI patients fully skip <3% of long-acting doses
+BASAL_MISS_SKILL_SCALE = 5.0  # how much skills reduce miss probability
+# Wide enough that under-dosed insulin-resistant patients can leave stuck-high streaks.
+BASAL_CORRECTION_MAX_ADJUSTMENT = 0.22  # max fraction of the base dose adjusted in one day
 BASAL_KA_PER_HOUR = 0.477  # glargine U100
 BASAL_KE_PER_HOUR = 0.0499
 CURVE_TAIL_CLIP_FRACTION = 1.0 / 6.0  # of every gamma and basal curve, smootherstep-tapered to zero
-BASAL_ONSET_RAMP_HOURS = 3.0  # smootherstep ease-in; without it each injection puts a corner in the summed basal
+# Smootherstep ease-in; without it each injection puts a corner in the summed basal.
+BASAL_ONSET_RAMP_HOURS = 3.0
 
-# Per-basal-dose damping of the lipohypertrophy site-quality multiplier.
-# `_site_quality` returns a per-injection absorption factor whose variance
-# is calibrated for rapid-acting bolus into abdomen (the dominant rotation
-# site). Long-acting basal goes into larger, less-frequently-used depots
-# (thigh, buttock) and has much more consistent dose-to-dose absorption.
-# We contract the per-basal site multiplier toward 1.0 by this factor so
-# the basal trace doesn't inherit bolus-grade per-dose noise.
+# Contracts the per-dose site factor toward 1.0: long-acting depots absorb far more consistently.
 BASAL_SITE_QUALITY_DAMPING = 0.30
 
-# Insulin action, not plasma insulin. Table: SPEC/invariants.md §5.
-# Bolus: gamma_curve, peak (k-1)*theta min; theta and DIA at the 5 U reference dose.
-_RAPID = {"gamma_k": 3.0, "gamma_theta": 30.0, "dia_base_hours": 4.0}
+# Insulin action, not plasma insulin (SPEC/invariants.md §5); values at the 5 U reference dose.
+_RAPID ={"gamma_k": 3.0, "gamma_theta": 30.0, "dia_base_hours": 4.0}
 _ULTRA_RAPID = {"gamma_k": 2.55, "gamma_theta": 35.0, "dia_base_hours": 3.4}
 BOLUS_VARIANTS = {
     "aspart": _RAPID,
@@ -175,20 +128,11 @@ BASAL_VARIANTS = {
 }
 BASAL_DOSE_INTERVAL_HOURS = 24.0  # every analogue is injected once daily
 
-# Carb counting error — relative SD around the true carb amount.
+# Carb counting error: relative SD around the true carb amount.
 CARB_COUNT_ERROR_SIGMA_BASE = 0.41  # [FIT]
 
-# Asymmetric carb-count bias. Real T1D patients err on the side of under-bolusing
-# because they fear hypos more than mild post-meal hypers (the classic "round
-# down" rule). Without this bias, symmetric N(0, σ) carb-count errors crash as
-# many patients as they spare; with it, the distribution shifts so the typical
-# meal bolus is ~8% smaller than carb-count would imply, moving population time
-# from TBR1 into TAR1 (180-250) — the band most under-represented vs real data.
-CARB_COUNT_UNDERBOLUS_BIAS = 0.0    # Zeroed. Stepped -0.20 → -0.10 → 0.0. With the shorter
-                                     # the larger value, every dinner was systematically
-                                     # under-bolused by 20%, leaving residual carb load that
-                                     # drove the +50 mg/dL evening overshoot vs Ohio. Educated
-                                     # T1Ds in well-controlled cohorts dose closer to truth.
+# Flat mean relative carb-count error, negative = under-count; 0 for educated T1Ds.
+CARB_COUNT_UNDERBOLUS_BIAS = 0.0
 
 # The patient logs every carb event at its true onset step; the grams and GI are guesses.
 CARB_COUNT_LARGE_MEAL_PIVOT_G = 45.0   # meals above this are underestimated (Roversi 2020)
@@ -196,49 +140,37 @@ CARB_COUNT_LARGE_MEAL_SLOPE = 0.28     # grams underestimated per gram above the
 GI_GUESS_SIGMA_BASE = 15.0     # per-patient GI-guess SD = base * (1.3 - s3)^2, the carb-count shape
 CARB_LOG_SEED_STREAM = 1000003  # keyed with the sim seed: a guess never draws from self.rng
 
-# Insulin stacking
 CGM_CHECK_INTERVAL_ATTENTIVE = 19.5  # [FIT] minutes between checks for an attentive patient
 CGM_CHECK_INTERVAL_INATTENTIVE = 62.0  # [FIT] minutes for an inattentive patient
 PATIENCE_TIME_COMPETENT = 300.0  # [FIT] minutes before re-correcting (competent)
-PATIENCE_TIME_INCOMPETENT = 60  # Minutes before re-correcting (incompetent)
+PATIENCE_TIME_INCOMPETENT = 60  # minutes before re-correcting (incompetent)
 BG_TARGET = 120.0  # mg/dL correction target
 BG_HIGH_THRESHOLD = 218.0  # [FIT] mg/dL, threshold to trigger a correction
-BG_LOW_THRESHOLD = 40.0  # Floor of the hypo band; the acting trigger is the per-patient PatientProfile.hypo_threshold below.
-# [CF] Per-patient "what I treat as low", centred on HYPO_THRESHOLD_MEDIAN and
-# spread across the skill range: attentive, competent patients act earlier (higher
-# BG). This one value drives the rescue AND blocks every bolus beneath it.
+# Floor of the hypo band only; the acting cutoff is PatientProfile.hypo_threshold.
+BG_LOW_THRESHOLD = 40.0
+# Per-patient "what I treat as low": drives the rescue and blocks every bolus beneath it.
 HYPO_THRESHOLD_MEDIAN = 68.5      # [FIT] threshold of a median-skill patient (mg/dL)
-HYPO_THRESHOLD_SKILL_SPAN = 10.0  # mg/dL deviation at each end of the skill range, so the population spans MEDIAN +/- this
-HYPO_THRESHOLD_SKILL_MID = 0.5    # population-median skill_avg; the gain is applied piecewise about it because SKILL_MIN/MAX are NOT symmetric around it (0.15 vs 0.98), so one linear gain cannot hit +/-SPAN at both ends and hold the median
+HYPO_THRESHOLD_SKILL_SPAN = 10.0  # mg/dL either side of MEDIAN across the skill range
+# Piecewise gain about MID: SKILL_MIN and SKILL_MAX are asymmetric around the median skill.
+HYPO_THRESHOLD_SKILL_MID = 0.5    # population-median skill_avg
 
-# Pre-meal bolus BG-awareness. Real T1Ds glance at their CGM before injecting
-# the meal bolus; if they're already low or trending toward low, they skip,
-# delay, or reduce the dose. Without this gate a scheduled meal pre-bolus
-# pumps insulin into an actively hypoglycemic patient (the dominant sawtooth
-# driver — patient eats correction carbs, gets briefly above 70, then the
-# pre-scheduled meal bolus drags them straight back down).
-# [CF] The skip threshold is now PER PATIENT — PatientProfile.hypo_threshold, the
-# same value that triggers this patient's rescue. A global 75 mg/dL made a
-# cautious patient who treats at 78 still take their meal bolus, and a stoic one
-# who treats at 63 skip a dose they would in fact have given. One definition of
-# "low" per patient, governing the rescue and every bolus alike.
-BOLUS_REDUCE_MARGIN = 30.0         # Band above hypo_threshold in which the bolus is reduced rather than skipped (was the gap between the old global 75 and 105).
-BOLUS_REDUCE_FACTOR_BASE = 0.3     # Reduction floor — multiplied by (1 + 0.3*dosing_competence). When the BG-aware gate engages near borderline-low, the bolus is halved (or more) rather than scaled down marginally.
-BOLUS_BG_CHECK_BASE_PROB = 0.95    # Probability a patient checks CGM before bolusing; +0.05*attentiveness. Essentially every bolus is gated.
+# Pre-meal CGM glance: a low patient skips the meal bolus, a near-low one reduces it.
+BOLUS_REDUCE_MARGIN = 30.0         # band above hypo_threshold: bolus reduced, not skipped
+BOLUS_REDUCE_FACTOR_BASE = 0.3     # reduction floor, times (1 + 0.3*dosing_competence)
+BOLUS_BG_CHECK_BASE_PROB = 0.95    # chance of a CGM check before bolusing, +0.05*attentiveness
 MEAL_BOLUS_SKIP_BASE_PROB = 0.048  # [FIT] weighted by (1 - s3)
-AFTERNOON_SNACK_SLOT = 2            # [GE-FIX] index into MEAL_TIME_OFFSETS_HOURS of the mid-afternoon eating occasion
+AFTERNOON_SNACK_SLOT = 2            # index into MEAL_TIME_OFFSETS_HOURS
 AFTERNOON_SNACK_BOLUS_SKIP_BASE = 0.175  # [FIT] weighted by (1 - 0.5*s3)
 
-# Hypo correction
-# One rescue sized to the whole projected deficit, so a deep low is not treated in small, frequent doses.
+# One rescue sized to the whole projected deficit, so a deep low is not treated in small doses.
 HYPO_RESCUE_TARGET_MARGIN = 46.0  # [FIT] mg/dL above the patient's threshold a rescue aims for
 HYPO_RESCUE_MIN_GRAMS = 12.7  # [FIT] smallest rescue, g
 HYPO_RESCUE_DEFICIT_GAIN = 1.0  # grams per deficit gram, at RESCUE_BELIEVED_RISE_PER_G
 HYPO_RESCUE_PANIC_GAIN = 0.5  # extra gain per unit panic_factor
-HYPO_RESCUE_IOB_WEIGHT = 0.5  # share of the bolus insulin still acting (x correction_factor) the projection subtracts
-HYPO_PANIC_FACTOR_BASE = 1.0  # How much extra is eaten, scaled by 1/s3
-HYPO_DETECTION_AWAKE_MINUTES = 5.0  # Detection delay awake
-HYPO_DETECTION_ASLEEP_LAMBDA = 30.0  # Exponential mean for detection delay asleep (severe hypo bypasses this)
+HYPO_RESCUE_IOB_WEIGHT = 0.5  # share of bolus IOB (x correction_factor) the projection subtracts
+HYPO_PANIC_FACTOR_BASE = 1.0  # how much extra is eaten, scaled by 1/s3
+HYPO_DETECTION_AWAKE_MINUTES = 5.0  # unused
+HYPO_DETECTION_ASLEEP_LAMBDA = 30.0  # exponential mean delay asleep; severe hypo bypasses it
 URGENT_LOW_ALARM = 55.0  # CGM urgent-low alarm level; it sounds at every reading below it
 # [FIT] Chance one alarm fails to wake a median sleeper; ^(0.5 + attentiveness) per patient.
 ALARM_SLEEP_THROUGH_PROB = 0.22
@@ -255,47 +187,33 @@ NIGHT_HGO_DIP_SIGMA_HOURS = 2.5
 NIGHT_HGO_DIP_AMPLITUDE_MEAN = 3.5   # trough depth, g/h
 NIGHT_HGO_DIP_AMPLITUDE_SIGMA = 0.5
 
-# Glucotoxicity — sustained hyperglycemia transiently increases insulin
-# resistance ("glucose toxicity"). Slow EMA of BG drives an additive IS factor.
-# Closes a positive feedback loop: high BG → more IR → harder to bring down.
-GLUCOTOX_BG_EMA_HALF_LIFE_HOURS = 3.0  # Short half-life — longer memory contributes to a 4–12h ACF plateau that real CGM doesn't show.
-GLUCOTOX_BG_THRESHOLD = 200.0  # Above this EMA value, IS starts to climb
+# Glucotoxicity: a slow EMA of BG adds insulin resistance, a positive feedback loop on highs.
+GLUCOTOX_BG_EMA_HALF_LIFE_HOURS = 3.0  # longer memory gives a 4-12 h ACF plateau real CGM lacks
+GLUCOTOX_BG_THRESHOLD = 200.0  # above this EMA value, IS starts to climb
 GLUCOTOX_BG_FOR_MAX = 350.0  # EMA value at which the maximum IR multiplier is applied
-GLUCOTOX_MAX_IS_INCREASE = 0.15  # Up to 15% more resistant at saturating BG
+GLUCOTOX_MAX_IS_INCREASE = 0.15  # up to 15% more resistant at saturating BG
 
-# Postprandial insulin resistance — in non-diabetics the incretin / GLP-1 axis
-# augments insulin secretion and sensitivity around a meal. In T1DM that axis is
-# blunted and there is no endogenous insulin response, so the meal-time
-# sensitivity boost is absent; if anything the absorbing-carb state is mildly
-# insulin-RESISTANT (glucose/FFA surge, absent amylin → faster gastric emptying,
-# counter-regulatory tone). While carbs are absorbing, insulin clears glucose
-# slightly LESS effectively. Saturating in active carb, peaks at a ~4% penalty.
+# Absorbing carbs make insulin slightly LESS effective; T1DM has no incretin sensitivity boost.
 POSTPRANDIAL_IR_PENALTY_FACTOR = 0.04
 POSTPRANDIAL_IR_PENALTY_HALF = 1.5  # g/step active carb at half-max penalty
 
-# Injection site quality (lipohypertrophy) — per-dose multiplier on the
-# delivered insulin. Sigma scales inversely with lifestyle_consistency (poor
-# rotation discipline → more variance and occasional poor sites).
-SITE_QUALITY_SIGMA_BASE = 0.2  # [HIVAR 2x] 0.1→0.2 — per-dose absorption scatter
-SITE_QUALITY_MIN = 0.35  # [HIVAR 2x] 0.5→0.35 — malabsorption floor
-SITE_QUALITY_MAX = 1.65  # [HIVAR 2x] 1.4→1.65 — absorption-surge ceiling
+# Injection site quality (lipohypertrophy): per-dose multiplier on delivered insulin.
+SITE_QUALITY_SIGMA_BASE = 0.2  # per-dose SD; falls as lifestyle_consistency rises
+SITE_QUALITY_MIN = 0.35  # malabsorption floor
+SITE_QUALITY_MAX = 1.65  # absorption-surge ceiling
 
-# Delayed-meal HGO rebound — large meals trigger a positive HGO bump 3.5-5.5h
-# later (delayed gluconeogenesis from amino acids + cortisol response). This
-# is the mechanism behind nocturnal hyperglycemia after a big dinner.
-DELAYED_HGO_MEAL_THRESHOLD_GRAMS = 60.0  # Meals above this trigger a rebound
-DELAYED_HGO_PER_GRAM = 0.015  # [DIURNAL] 0.02->0.015 g/hr of HGO bump per gram of meal carbs above threshold — the dinner rebound (nocturnal hyperglycemia) is retained but trimmed so the strengthened night HGO dip can land the overnight window below the day
-DELAYED_HGO_MAX_BUMP = 3.5  # [DIURNAL] 5.0->3.5 Cap on HGO bump magnitude (g/hr)
-DELAYED_HGO_DELAY_HOURS_MIN = 3.5  # Earliest onset after meal
-DELAYED_HGO_DELAY_HOURS_MAX = 5.5  # Latest onset
-DELAYED_HGO_DURATION_HOURS_MIN = 2.7  # [HIVAR 2x] 3.0→2.7 — rebound-duration span
-DELAYED_HGO_DURATION_HOURS_MAX = 7.0  # [HIVAR 2x] 6.0→7.0 — rebound-duration span
-DELAYED_HGO_RAMP_HOURS = 1.0  # Trapezoidal ramp up/down for the rebound envelope
+# Delayed gluconeogenesis (amino acids, cortisol): large meals bump HGO 3.5-5.5 h later.
+DELAYED_HGO_MEAL_THRESHOLD_GRAMS = 60.0  # meals above this trigger a rebound
+DELAYED_HGO_PER_GRAM = 0.015  # g/h of HGO bump per gram of meal carbs above the threshold
+DELAYED_HGO_MAX_BUMP = 3.5  # cap on the HGO bump, g/h
+DELAYED_HGO_DELAY_HOURS_MIN = 3.5  # earliest onset after the meal
+DELAYED_HGO_DELAY_HOURS_MAX = 5.5  # latest onset
+DELAYED_HGO_DURATION_HOURS_MIN = 2.7
+DELAYED_HGO_DURATION_HOURS_MAX = 7.0
+DELAYED_HGO_RAMP_HOURS = 1.0  # trapezoidal ramp up and down of the rebound envelope
 
-# Per-step absorption noise on the carb/insulin reads. Models gut absorption
-# variability (mixing, blood flow) and subcutaneous depot dissolution variance.
-# Multiplicative — only matters when the underlying curve is non-zero.
-CARB_ABSORPTION_NOISE_SIGMA = 0.0  # [MINNOISE] step-to-step carb-absorption noise minimized to zero
+# Multiplicative per-step AR(1) noise on gut absorption and subcutaneous depot dissolution.
+CARB_ABSORPTION_NOISE_SIGMA = 0.0  # off
 INSULIN_ABSORPTION_NOISE_SIGMA = 0.45  # [FIT] AR(1) noise on Padova's ka1/ka2, AID lows and highs
 
 # mg/dL a patient expects a gram of rescue carbs to add (rule of 15); Padova adults give ~4
@@ -303,138 +221,80 @@ RESCUE_BELIEVED_RISE_PER_G = 3.5
 BG_CLAMP_MIN = 1.0  # exported BG floor; keeps the Kovatchev log transform defined
 BG_CLAMP_MAX = 400.0  # exported BG ceiling, the real CGM device ceiling
 BG_INITIAL_MEAN = 120.0
-BG_INITIAL_SIGMA = 60.0  # [HIVAR] 30→60 — wider warmup start (washes out over the run).
+BG_INITIAL_SIGMA = 60.0  # the warmup start washes out over the run
 BG_INITIAL_FLOOR = 40.0  # a run starts at a plausible BG, not pinned in severe hypo
 SEVERE_HYPO_THRESHOLD = 25.0  # below this a rescue is due sooner (SEVERE_HYPO_REFRACTORY_MIN)
 
-# CGM noise; the sensor reads Padova's interstitial glucose, which trails plasma by 1 / ksc
-CGM_NOISE_FRACTION = 0.060  # innovation SD of the CGM's AR(1) proportional noise
-                            # (~9 mg/dL drift around BG=150). Bumped from 0.018 to compensate
-                            # for the AR(1) step-to-step variance reduction; preserves the
-                            # 5.81 mg/dL Δ5min std target while producing the smooth,
-                            # correlated "Perlin-like" wobble seen in real CGM data instead
-                            # of the white-noise spikiness independent draws produced.
+# The CGM reads interstitial glucose (trails plasma by 1 / ksc) with proportional AR(1) noise.
+CGM_NOISE_FRACTION = 0.060  # innovation SD; calibrated to a 5.81 mg/dL 5-min delta SD
 
-# AR(1) correlation for noise sources. Replaces independent per-step Gaussian
-# draws with Ornstein-Uhlenbeck-like smooth variability. ρ=0.85 for metabolic
-# noises (~22 min correlation half-life); ρ=0.92 for the CGM sensor (~42 min,
-# matches documented Dexcom/Libre ARMA models).
+# AR(1) rho per step: metabolic ~22 min correlation half-life, sensor ~42 min (Dexcom/Libre ARMA).
 NOISE_AR1_RHO_METABOLIC = 0.85
 NOISE_AR1_RHO_SENSOR = 0.92
-# Pre-computed √(1 − ρ²) — the per-step innovation scale that preserves
-# stationary variance σ² when iterating x_t = ρ·x_{t−1} + scale·ε_t.
+# sqrt(1 - rho^2): the innovation scale that keeps the stationary variance at sigma^2.
 NOISE_AR1_INNOV_METABOLIC = float(np.sqrt(1.0 - NOISE_AR1_RHO_METABOLIC ** 2))
 NOISE_AR1_INNOV_SENSOR = float(np.sqrt(1.0 - NOISE_AR1_RHO_SENSOR ** 2))
 
-# Rare events
-RARE_EVENT_PROBABILITY = 0.04  # [HIVAR 2x] 0.02→0.04 — chaotic-day rate
-RARE_EVENT_SKILL_REDUCTION = 0.3  # Even skilled people have bad days sometimes
+RARE_EVENT_PROBABILITY = 0.04  # chaotic-day rate
+RARE_EVENT_SKILL_REDUCTION = 0.3  # skilled patients still have bad days
 
-# Hypo correction refractory + post-hypo basal stand-down. Without the basal
-# stand-down a hypo cascades into 3-5 consecutive corrections (or a sawtooth
-# of snacking) because the forward basal pipeline keeps clearing glucose just
-# as the patient eats to recover. Real patients respond by reducing or
-# suspending basal coverage — for pump users a temp basal / pump suspend,
-# for MDI users skipping the next basal injection — not by stacking carbs.
+# Post-hypo basal stand-down; without it a hypo cascades into 3-5 corrections.
 HYPO_CORRECTION_REFRACTORY_MIN = 30.0  # min between hypo corrections above SEVERE_HYPO_THRESHOLD
 SEVERE_HYPO_REFRACTORY_MIN = 15.0      # min between rescues below SEVERE_HYPO_THRESHOLD (25 mg/dL)
-POST_HYPO_BASAL_SUSPEND_DURATION_HOURS = 6.0  # Scale-down window after any hypo correction. The sin² envelope below has max slope π/window, so a 6h window with depth 0.35 caps the worst single-envelope 10-min change at ~3%, and even at multi-envelope crossover points the per-10-min change stays under ~6%. Widened from the legacy 2h trapezoidal window after the user observed ~56% 10-min drops in total_insulin.
-POST_HYPO_BASAL_SUSPEND_FACTOR = 0.65          # Basal contribution multiplier at the peak of the suspend window. Shallower than the legacy 0.35 — the integrated suspend stays close to the original (0.35 × 0.5 × 360 ≈ 63 unit-minutes vs legacy ~65) but spread over a wider window so per-step changes are gentle.
-POST_HYPO_BASAL_SUSPEND_RAMP_MIN = 20.0        # Legacy constant from the previous smootherstep-plus-plateau implementation. The active envelope is now a single sin² profile over the full duration window (no separate ramp/plateau), so this constant is unused — kept only for backward compatibility with anything that imports it.
+POST_HYPO_BASAL_SUSPEND_DURATION_HOURS = 6.0  # sin^2 window; long keeps per-step change small
+POST_HYPO_BASAL_SUSPEND_FACTOR = 0.65          # basal multiplier at the peak of the suspend window
+POST_HYPO_BASAL_SUSPEND_RAMP_MIN = 20.0        # unused; kept for importers
 
-# Rage behavior
-RAGE_EAT_BG_THRESHOLD = 10.0       # Below this, patient may rage eat
-RAGE_EAT_CARB_MIN = 12.0           # Minimum rage eat carbs
-RAGE_EAT_CARB_MAX = 30.0           # Maximum rage eat carbs
-RAGE_EAT_PROBABILITY_BASE = 0.10   # Base chance of rage eating when below threshold
-# [CF] Rule-of-15's second half: "wait, RECHECK, and only re-dose if still low".
-# The refractory timer supplies the waiting; this supplies the recheck. Without
-# it the patient re-treats purely on current BG, blind to the glucose already
-# absorbing, and a deep low turns into a cascade of doses — 16 rescues and 253 g
-# in one episode at the worst. Mirrors the IOB-aware insulin correction: a
-# baseline everyone manages plus a competence-scaled bonus. The baseline is lower
-# than insulin's 0.7 because a symptomatic hypo is a worse moment for arithmetic
-# than dialling a correction, so even careful patients over-treat somewhat.
+RAGE_EAT_BG_THRESHOLD = 10.0       # unused
+RAGE_EAT_CARB_MIN = 12.0           # unused
+RAGE_EAT_CARB_MAX = 30.0           # unused
+RAGE_EAT_PROBABILITY_BASE = 0.10   # rage-eat chance in a hypo, times (1 - dosing_competence)
+# Rule-of-15 recheck; base awareness is below insulin's since a hypo hurts arithmetic.
 COB_AWARENESS_BASE = 0.40          # fraction of carbs-on-board even a careless patient accounts for
-COB_AWARENESS_SKILL = 0.50         # additional fraction scaled by dosing_competence (max 0.90 total)
-RAGE_BOLUS_BG_THRESHOLD = 300.0    # Above this, patient may rage bolus
-RAGE_BOLUS_MULTIPLIER_MIN = 1.1    # Minimum dose multiplier during rage bolus.
-RAGE_BOLUS_MULTIPLIER_MAX = 1.5    # Maximum dose multiplier during rage bolus. Capped low — wider
-                                   # multipliers cause stacking-induced crashes.
-RAGE_BOLUS_PROBABILITY_BASE = 0.05 # Base chance of rage bolusing when above threshold. Modest —
-                                   # real patients above 300 usually take a measured correction
-                                   # rather than rage-dose.
-
-# ============================================================================
-# WEEKDAY / WEEKEND PARAMETERS
-# ============================================================================
+COB_AWARENESS_SKILL = 0.50         # additional fraction times dosing_competence (max 0.90 total)
+RAGE_BOLUS_BG_THRESHOLD = 300.0    # above this, a patient may rage bolus
+RAGE_BOLUS_MULTIPLIER_MIN = 1.1    # dose multiplier range during a rage bolus
+RAGE_BOLUS_MULTIPLIER_MAX = 1.5    # wider ones cause stacking crashes
+RAGE_BOLUS_PROBABILITY_BASE = 0.05 # low; above 300 real patients usually take a measured correction
 
 SIMULATION_START_DAY_OF_WEEK = 0       # Starting day of week (0=Monday, 6=Sunday)
-WEEKEND_WAKE_DELAY_HOURS_MIN = 1.0     # Min extra hours slept in on weekends/holidays
-WEEKEND_WAKE_DELAY_HOURS_MAX = 2.0     # Max extra hours slept in on weekends/holidays
+WEEKEND_WAKE_DELAY_HOURS_MIN = 1.0     # extra hours slept in on weekends and holidays
+WEEKEND_WAKE_DELAY_HOURS_MAX = 2.0
 WEEKEND_MEAL_JITTER_MULTIPLIER = 1.44  # [FIT] meal timing variability multiplier on weekends
 WEEKEND_CARB_INCREASE_FRACTION = 0.057  # [FIT] fraction by which weekend carb amounts can grow
 
 # Public holidays (non-weekend working days treated as weekend for behavior)
-PUBLIC_HOLIDAYS_PER_YEAR_MIN = 10      # Minimum number of public holidays per year
-PUBLIC_HOLIDAYS_PER_YEAR_MAX = 20      # Maximum number of public holidays per year
-
-# ============================================================================
-# TREND-BASED ANTICIPATORY CORRECTIONS
-# ============================================================================
+PUBLIC_HOLIDAYS_PER_YEAR_MIN = 10
+PUBLIC_HOLIDAYS_PER_YEAR_MAX = 20
 
 TREND_CORRECTION_WINDOW_STEPS = 6      # BG history window for trend (6 steps = 30 min)
-TREND_HIGH_RATE_THRESHOLD = 5.0        # mg/dL/step rising trend to trigger preemptive correction.
-                                       # Modest threshold — flatter sustained climbs into the 200–250
-                                       # zone need to trip the trend gate to keep hyper p90 / TAR2
-                                       # bounded.
-TREND_HIGH_BG_MIN = 145.0              # BG must exceed this for trend-based high correction.
-                                       # `eff_high_thresh = 180 - 25*skill_avg` lands at 160 for
-                                       # high-skill patients, so this threshold must sit below 160 or
-                                       # the trend window collapses to empty for skilled patients. At
-                                       # 145, the window is 145–160 for high-skill and 145–170 for
-                                       # low-skill, allowing preemptive corrections on dinner climbs.
+TREND_HIGH_RATE_THRESHOLD = 5.0        # mg/dL/step rising trend to trigger preemptive correction
+# Must stay below eff_high_thresh (BG_HIGH_THRESHOLD - 25*skill_avg), or the trend window is empty.
+TREND_HIGH_BG_MIN = 145.0              # BG must exceed this for trend-based high correction
 TREND_LOW_RATE_THRESHOLD = -5.0        # mg/dL/step falling trend to trigger preemptive carb
-TREND_LOW_BG_MAX = 110.0               # BG must be below this for trend-based low correction. Attentive patients catch falling trends *well* before 70 — they eat preemptive carbs when BG is dropping through the 90–110 band.
+TREND_LOW_BG_MAX = 110.0               # BG must be below this for trend-based low correction
 
-# ============================================================================
-# ALCOHOL MODELING
-# ============================================================================
+ALCOHOL_PROBABILITY_WEEKDAY = 0.05     # per day
+ALCOHOL_PROBABILITY_WEEKEND = 0.20
+ALCOHOL_PROBABILITY_HOLIDAY = 0.30
+ALCOHOL_HGO_REDUCTION_MIN = 0.30       # fraction of HGO suppressed
+ALCOHOL_HGO_REDUCTION_MAX = 0.70
+ALCOHOL_ONSET_DELAY_HOURS_MIN = 1.0    # drinking to the start of suppression
+ALCOHOL_ONSET_DELAY_HOURS_MAX = 2.0
+ALCOHOL_DURATION_HOURS_MIN = 4.0       # of suppression
+ALCOHOL_DURATION_HOURS_MAX = 8.0
+ALCOHOL_HGO_RAMP_HOURS = 1.0           # trapezoidal envelope ramp
 
-ALCOHOL_PROBABILITY_WEEKDAY = 0.05     # Per-day drinking probability on weekdays
-ALCOHOL_PROBABILITY_WEEKEND = 0.20     # Per-day drinking probability on weekends
-ALCOHOL_PROBABILITY_HOLIDAY = 0.30     # Per-day drinking probability on holidays
-ALCOHOL_HGO_REDUCTION_MIN = 0.30       # Minimum HGO suppression fraction from alcohol
-ALCOHOL_HGO_REDUCTION_MAX = 0.70       # Maximum HGO suppression fraction from alcohol
-ALCOHOL_ONSET_DELAY_HOURS_MIN = 1.0    # Hours after drinking before HGO suppression starts
-ALCOHOL_ONSET_DELAY_HOURS_MAX = 2.0    # Hours from drinking to end of onset window
-ALCOHOL_DURATION_HOURS_MIN = 4.0       # Minimum hours of HGO suppression
-ALCOHOL_DURATION_HOURS_MAX = 8.0       # Maximum hours of HGO suppression
-ALCOHOL_HGO_RAMP_HOURS = 1.0           # Trapezoidal ramp up/down for HGO suppression envelope
+STRESS_PROBABILITY_BASE = 0.18         # per day
+STRESS_LIFESTYLE_WEIGHT = 0.16         # how much lifestyle_consistency reduces stress probability
+STRESS_IS_FACTOR_MIN = 1.2             # IS multiplier during stress (more resistant)
+STRESS_IS_FACTOR_MAX = 1.5             # capped low; bigger spikes widen CV, cause post-stress hypos
+STRESS_DURATION_HOURS_MIN = 2.0
+STRESS_DURATION_HOURS_MAX = 6.0
+STRESS_IS_RAMP_HOURS = 0.5             # trapezoidal envelope ramp
 
-# ============================================================================
-# STRESS AND HORMONAL EFFECTS
-# ============================================================================
-
-STRESS_PROBABILITY_BASE = 0.18         # Per-day base probability of a stress event
-STRESS_LIFESTYLE_WEIGHT = 0.16         # How much lifestyle_consistency reduces stress prob
-STRESS_IS_FACTOR_MIN = 1.2             # Minimum IS multiplier during stress (more resistant)
-STRESS_IS_FACTOR_MAX = 1.5             # Maximum IS multiplier during stress. Capped low —
-                                       # larger IR spikes for 2-6h are a dominant CV-widening factor
-                                       # and trigger post-stress hypos when the spike subsides.
-                                       # while bolus IOB was still active. 50% IR is still substantial.
-STRESS_DURATION_HOURS_MIN = 2.0        # Minimum duration of elevated IS from stress (hours)
-STRESS_DURATION_HOURS_MAX = 6.0        # Maximum duration of elevated IS from stress (hours)
-STRESS_IS_RAMP_HOURS = 0.5             # Trapezoidal ramp up/down for stress envelope
-
-# ============================================================================
-# ANOMALOUS EVENTS
-# ============================================================================
-
-ANOMALOUS_EVENT_PROBABILITY = 0.01     # Per-day probability of one anomalously slow meal
+ANOMALOUS_EVENT_PROBABILITY = 0.01     # per day, one anomalously slow meal
 ANOMALOUS_MEAL_GI_MAX = 20.0           # that meal's GI is uniform on [0, this]
-
-# ===== THERAPY MODALITY, DEVICES AND LOGGING HABITS =====
 
 MODALITY_MDI_FRACTION = 0.5            # share of patients on injections; the rest wear a pump
 PUMP_AID_FRACTION = 0.6                # share of pump patients whose pump runs automated delivery
@@ -483,9 +343,6 @@ AID_AUTOBOLUS_USER_FRACTION = 0.4      # [FIT] controllers that auto-bolus; the 
 AID_AUTOBOLUS_INTERVAL_MIN = 60.0
 AID_MANUAL_CORRECTION_LIFT = 77.0      # [FIT] mg/dL an AID patient's own correction threshold rises
 
-# ============================================================================
-# DATA STRUCTURES
-# ============================================================================
 
 @dataclass
 class PatientProfile:
@@ -496,11 +353,7 @@ class PatientProfile:
     dosing_competence: float = 0.5
     lifestyle_consistency: float = 0.5
 
-    # The BG this patient personally treats as low (see HYPO_THRESHOLD_MEDIAN).
-    # Attentive, competent patients act earlier. This is the single definition of
-    # "low" for this patient: it triggers the rescue AND blocks every bolus below
-    # it — a patient who considers themselves low does not dose insulin, whatever
-    # the meal plan said.
+    # The single definition of "low" for this patient: the rescue trigger and the bolus block.
     hypo_threshold: float = HYPO_THRESHOLD_MEDIAN
 
     # Plasma-to-interstitial time constant, 1 / ksc of the Padova patient, minutes.
@@ -514,10 +367,7 @@ class PatientProfile:
     correction_factor: float = 40.0
     basal_dose: float = 20.0
 
-    # Insulin analogue assignment (one rapid bolus + one long-acting basal per
-    # patient; see BOLUS_VARIANTS / BASAL_VARIANTS). basal_duration_hours is now
-    # the PK *action* duration of the chosen basal analogue; the injection
-    # cadence is basal_dose_interval_hours (once daily), decoupled from it.
+    # One rapid bolus and one long-acting basal analogue per patient (see *_VARIANTS).
     bolus_type: str = "aspart"
     basal_type: str = "glargine_u100"
     bolus_gamma_k: float = BOLUS_GAMMA_K
@@ -531,7 +381,6 @@ class PatientProfile:
     dawn_hgo_amplitude: float = DAWN_HGO_AMPLITUDE_MEAN
     night_hgo_dip_amplitude: float = NIGHT_HGO_DIP_AMPLITUDE_MEAN
 
-    # Derived behavioral parameters
     wake_time_hours: float = 8.0
     sleep_duration_hours: float = 7.5
     meal_gi_mean: float = 60.0
@@ -566,13 +415,13 @@ class ActiveCurve:
     start_time_idx: int  # Start index in global timeline
     values: np.ndarray  # Curve values at each DT step
     curve_type: str  # 'carb', 'insulin', 'hgo', 'correction_carb'
-    label: str = ""  # Human-readable label
+    label: str = ""
 
 
 @dataclass
 class SimulatorState:
     """Current state of the simulation."""
-    current_idx: int = 0  # Current time index
+    current_idx: int = 0
     bg: float = 120.0  # Current true BG
     bg_observed: float = 120.0  # CGM reading
     active_curves: list = field(default_factory=list)  # Kept for external access only
@@ -588,36 +437,21 @@ class SimulatorState:
     last_correction_idx: int = -9999
     last_cgm_check_idx: int = 0
     day_number: int = 0
-    # Persistent multi-day basal-dose drift. Each day the reactive
-    # basal_adjustment (limited to ±22% on a 3-day rolling mean) leaks a
-    # small fraction into this multiplier, so chronically over- or under-
-    # dosed patients permanently shift their base dose over a few weeks
-    # (matches real-world clinic-driven basal program updates). Initialized
-    # to 1.0 = no offset. Bounded in _generate_day_events.
+    # Persistent multi-day basal-dose drift, fed by the daily reactive adjustment; 1.0 = no offset.
     basal_dose_drift: float = 1.0
     is_rare_event_day: bool = False
     illness_is_target: float = 1.0
-    # Weekday/weekend/holiday tracking
     day_of_week: int = 0               # 0=Monday ... 6=Sunday
-    is_holiday: bool = False           # Whether today is a public holiday
-    # Time-limited physiological effects
+    is_holiday: bool = False
     alcohol_effects: list = field(default_factory=list)      # (start_idx, end_idx, hgo_factor)
     stress_effects: list = field(default_factory=list)       # (start_idx, end_idx, is_factor)
-    meal_hgo_effects: list = field(default_factory=list)     # (start_idx, end_idx, magnitude_g_per_hr)
-    # Slow physiological state
+    meal_hgo_effects: list = field(default_factory=list)     # (start_idx, end_idx, g_per_hr)
     glucotox_bg_ema: float = 120.0  # 3h EMA of true BG, drives glucotoxic IR
     # Hypo correction tracking (see HYPO_CORRECTION_REFRACTORY_MIN).
     last_hypo_correction_idx: int = -9999
-    # Active post-hypo basal-suspend envelopes — each entry is
-    # (start_idx, until_idx). Multiple can overlap when corrections fire in
-    # close succession; the effective factor is the min across active
-    # envelopes, which keeps the per-step transition smooth (an extra
-    # correction can deepen the suspend but never jumps the factor upward).
+    # (start_idx, until_idx) envelopes; they overlap and the effective factor is their min.
     post_hypo_basal_suspend_windows: list = field(default_factory=list)
-    # Time index of the next scheduled basal injection. -1 = uninitialised
-    # (anchored to the first day's wake_idx on the first _generate_day_events
-    # call). Advanced by the fixed once-daily BASAL_DOSE_INTERVAL_HOURS (24h)
-    # after each schedule, decoupled from the analogue's action duration.
+    # Next scheduled basal injection step; -1 until the first day's wake_idx anchors it.
     next_basal_due_idx: int = -1
     pump_day_factor: float = 1.0           # today's basal adjustment, applied to the pump profile
     pump_site_q: float = 1.0
@@ -628,10 +462,6 @@ class SimulatorState:
     pump_temp_factor: float = 1.0          # the rate multiplier delivered at the latest step
 
 
-# ============================================================================
-# CURVE GENERATION UTILITIES
-# ============================================================================
-
 GAMMA_CURVE_SUBSTEPS = 16  # sub-samples per step when integrating a gamma curve below
 
 
@@ -640,7 +470,7 @@ def _smootherstep(s: np.ndarray) -> np.ndarray:
 
 
 def _taper_tail(curve: np.ndarray) -> None:
-    """In place: the last CURVE_TAIL_CLIP_FRACTION of the curve falls to exactly zero, so it never ends on a cliff."""
+    """In place: the last CURVE_TAIL_CLIP_FRACTION of the curve tapers to exactly zero."""
     tail_steps = int(len(curve) * CURVE_TAIL_CLIP_FRACTION)
     if 0 < tail_steps < len(curve):
         curve[-tail_steps:] *= _smootherstep(np.linspace(1.0, 0.0, tail_steps))
@@ -648,23 +478,15 @@ def _taper_tail(curve: np.ndarray) -> None:
 
 def gamma_curve(total_amount: float, k: float, theta: float,
                 duration_minutes: float, dt: float = DT_MINUTES) -> np.ndarray:
-    """
-    Generate a gamma-distributed absorption/action curve.
-    Area under curve = total_amount.
-    """
+    """Gamma absorption/action curve in amount per step; sum(values) = total_amount."""
     n_steps = int(duration_minutes / dt)
     if n_steps <= 0:
         return np.array([0.0])
-    # Each element is the amount appearing DURING that step, so integrate the
-    # gamma across the step instead of sampling its right edge. Sampling at
-    # t = dt, 2dt, ... skips t=0 and makes a curve materialise at a large
-    # fraction of its own peak in one step — 65% for a rescue — which draws as a stair-step wherever a curve begins and
-    # stacks into a sawtooth when several start close together.
+    # Integrate the gamma across each step; right-edge sampling stair-steps curve onsets.
     sub = GAMMA_CURVE_SUBSTEPS
     t = (np.arange(n_steps * sub) + 0.5) * (dt / sub)  # sub-step midpoints from 0
     values = (t ** (k - 1) * np.exp(-t / theta)).reshape(n_steps, sub).mean(axis=1)
     _taper_tail(values)
-    # Normalize so the sum of the array equals total_amount (amount per step)
     area = np.sum(values)
     if area > 0:
         values = values * (total_amount / area)
@@ -718,7 +540,7 @@ def bolus_pk_for_dose(dose_units: float,
 
 
 def gi_gamma_params(gi: float) -> tuple:
-    """(k, theta_min, duration_min) of the carb gamma for a glycaemic index; SPEC/invariants.md §5."""
+    """(k, theta_min, duration_min) of the carb gamma for a GI; SPEC/invariants.md §5."""
     g = min(max(float(gi), 0.0), 100.0) / 100.0
     k = 4.5 + (2.0 - 4.5) * g
     theta = 30.0 + (15.0 - 30.0) * g
@@ -795,10 +617,8 @@ class EventLog:
 
 def envelope_intensity(time_idx: int, start_idx: int, end_idx: int,
                        ramp_up_steps: int, ramp_down_steps: int) -> float:
-    """Trapezoidal envelope for time-bounded effects: 0 outside [start_idx, end_idx),
-    inside ramping 0->1 over ramp_up_steps, plateauing at 1, then 1->0 over
-    ramp_down_steps. Softens the on/off edges of the stress IS effect and alcohol HGO
-    suppression so the BG curve shows no step discontinuity."""
+    """Trapezoidal envelope: 0 outside [start_idx, end_idx), ramping 0->1 over ramp_up_steps
+    and 1->0 over ramp_down_steps, so stress and alcohol effects show no step discontinuity."""
     if time_idx < start_idx or time_idx >= end_idx:
         return 0.0
     progress = time_idx - start_idx
@@ -818,10 +638,6 @@ def carb_count_bias(grams: float) -> float:
         CARB_COUNT_LARGE_MEAL_SLOPE * excess / grams if grams > 0.0 else 0.0)
 
 
-# ============================================================================
-# PATIENT GENERATOR
-# ============================================================================
-
 @functools.cache
 def _padova_population() -> dict:
     return padova.load_population()
@@ -829,15 +645,12 @@ def _padova_population() -> dict:
 
 def generate_patient(rng: np.random.Generator) -> PatientProfile:
     """Sample a patient from the population."""
-    # Build covariance matrix
     n_skills = 4
 
     cov = np.full((n_skills, n_skills), SKILL_CORRELATION * SKILL_VARIANCE)
     np.fill_diagonal(cov, SKILL_VARIANCE)
 
-    # Sample raw skills from multivariate normal
     raw_skills = rng.multivariate_normal(np.zeros(n_skills), cov)
-    # Sigmoid to (0, 1)
     skills = 1.0 / (1.0 + np.exp(-raw_skills))
 
     skills = np.clip(skills, SKILL_MIN, SKILL_MAX)
@@ -870,12 +683,7 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
     profile.dawn_hgo_amplitude = max(0.0, rng.normal(DAWN_HGO_AMPLITUDE_MEAN, DAWN_HGO_AMPLITUDE_SIGMA))
     profile.night_hgo_dip_amplitude = max(0.0, rng.normal(NIGHT_HGO_DIP_AMPLITUDE_MEAN, NIGHT_HGO_DIP_AMPLITUDE_SIGMA))
 
-    # Insulin analogue assignment — one rapid-acting bolus and one long-acting
-    # basal per patient, drawn uniformly. PK params come from the variant
-    # tables; the basal PK action duration replaces the old sampled duration.
-    # Both basals are dosed once daily (basal_dose_interval_hours), so the
-    # per-injection amount is the full 24h basal_dose (per_dose_factor = 1.0)
-    # and the HGO/ICR balance invariant is unchanged.
+    # One rapid bolus and one long-acting basal per patient, drawn uniformly.
     profile.bolus_type = str(rng.choice(list(BOLUS_VARIANTS.keys())))
     bv = BOLUS_VARIANTS[profile.bolus_type]
     profile.bolus_gamma_k = bv["gamma_k"]
@@ -897,7 +705,6 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
     profile.basal_duration_hours = av["action_hours"]
     profile.basal_dose_interval_hours = BASAL_DOSE_INTERVAL_HOURS
 
-    # Behavioral parameters derived from skills
     wake_sigma = WAKE_TIME_SIGMA_BASE / (0.3 + 0.7 * s4)
     profile.wake_time_hours = rng.normal(WAKE_TIME_MEAN_HOURS, wake_sigma)
     profile.sleep_duration_hours = rng.normal(SLEEP_DURATION_MEAN_HOURS, SLEEP_DURATION_SIGMA_HOURS)
@@ -910,9 +717,7 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
                                        (CGM_CHECK_INTERVAL_INATTENTIVE - CGM_CHECK_INTERVAL_ATTENTIVE) * (1 - s2))
     profile.patience_time_min = (PATIENCE_TIME_INCOMPETENT +
                                   (PATIENCE_TIME_COMPETENT - PATIENCE_TIME_INCOMPETENT) * s3)
-    # Quadratic scaling on s3 so the high-skill tail collapses error toward zero
-    # (s3=0.95 -> ~9% sigma, s3=0.25 -> ~66% sigma). The linear form gave
-    # high-skill patients enough residual error to spend ~30% in TBR.
+    # Quadratic in s3, so the high-skill tail collapses error toward zero (linear gave ~30% TBR).
     profile.carb_count_error_sigma = CARB_COUNT_ERROR_SIGMA_BASE * (1.3 - s3) ** 2
     profile.gi_guess_sigma = GI_GUESS_SIGMA_BASE * (1.3 - s3) ** 2
     profile.bolus_timing_mean = (BOLUS_TIMING_COMPETENT_MEAN * s3 +
@@ -951,19 +756,10 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
     return profile
 
 
-# ============================================================================
-# MAIN SIMULATOR
-# ============================================================================
-
 class T1DMSimulator:
-    """
-    Generates factor curves and BG trace for a virtual T1DM patient.
-    Call generate() repeatedly to advance the simulation by DT_MINUTES.
+    """Curves and a BG trace for a virtual T1DM patient; generate() advances DT_MINUTES.
 
-    Performance note: curve contributions are pre-accumulated into numpy arrays
-    (one per curve type) so that each time step reads contributions in O(1)
-    instead of iterating over all active curves. IOB is computed as a numpy
-    prefix-sum over the future insulin array.
+    Curve contributions are pre-accumulated into numpy arrays, O(1) per step; IOB is a prefix sum.
     """
 
     def __init__(self, seed: int = 42, initial_bg: Optional[float] = None):
@@ -973,20 +769,17 @@ class T1DMSimulator:
         self.behaviour_enabled: bool = True  # False: no day events, no activation, no correction
         self._init_physiology(initial_bg)
 
-        # Holiday tracking
         self._holiday_set: set = set()
         self._holidays_generated_years: set = set()
         self._generate_year_holidays(0)
         self._generate_year_holidays(1)
 
-        # Vectorized contribution accumulators (indexed by global step).
-        # Curves are scatter-added here on activation so each generate() step
-        # reads contributions in O(1) rather than O(n_active_curves).
+        # Contribution accumulators indexed by global step; curves are scatter-added on activation.
         _init_len = STEPS_PER_DAY * 4
         self._carb_totals: np.ndarray = np.zeros(_init_len)
         self._basal_totals: np.ndarray = np.zeros(_init_len)
         self._bolus_totals: np.ndarray = np.zeros(_init_len)
-        self._rescue_totals: np.ndarray = np.zeros(_init_len)  # correction_carb only, for the rule-of-15 recheck
+        self._rescue_totals: np.ndarray = np.zeros(_init_len)  # correction_carb only
         self._logged_carb_totals: np.ndarray = np.zeros(_init_len)  # what the patient wrote down
         self._logged_basal_totals: np.ndarray = np.zeros(_init_len)  # intended, before site quality
         self._logged_bolus_totals: np.ndarray = np.zeros(_init_len)
@@ -995,15 +788,12 @@ class T1DMSimulator:
         self._pump_kernel_cache: tuple | None = None
         self._log_rng = np.random.default_rng([CARB_LOG_SEED_STREAM, seed])
 
-        # AR(1) noise state. Each step advances via:
-        #   noise = ρ·noise_prev + √(1 − ρ²) · N(0, σ)
-        # giving stationary variance σ² but smooth time-correlated noise.
+        # AR(1) noise state: noise = rho * noise_prev + sqrt(1 - rho^2) * N(0, sigma).
         self._ar_is: float = 0.0
         self._ar_carb: float = 0.0
         self._ar_insulin: float = 0.0
         self._ar_cgm: float = 0.0
 
-        # Pre-generate day plan
         self._plan_day()
 
         # Pending events: list of (time_idx, event_type, event_data)
@@ -1026,7 +816,7 @@ class T1DMSimulator:
         self._carb_totals = np.zeros(_init_len)
         self._basal_totals = np.zeros(_init_len)
         self._bolus_totals = np.zeros(_init_len)
-        self._rescue_totals = np.zeros(_init_len)  # correction_carb only, for the rule-of-15 recheck
+        self._rescue_totals = np.zeros(_init_len)  # correction_carb only
         self._logged_carb_totals = np.zeros(_init_len)  # what the patient wrote down
         self._logged_basal_totals = np.zeros(_init_len)  # intended, before site quality
         self._logged_bolus_totals = np.zeros(_init_len)
@@ -1035,7 +825,6 @@ class T1DMSimulator:
         self._pump_kernel_cache = None
         self._log_rng = np.random.default_rng([CARB_LOG_SEED_STREAM, seed])
 
-        # Reset AR(1) noise state (mirrors __init__).
         self._ar_is = 0.0
         self._ar_carb = 0.0
         self._ar_insulin = 0.0
@@ -1043,9 +832,7 @@ class T1DMSimulator:
 
         self._pending_events = []
 
-        # Daily IS drift state — must be cleared so day 1 doesn't blend with
-        # a prior patient's "yesterday" drift (_plan_day reads these via
-        # getattr and would otherwise see the previous instance's values).
+        # Clear the daily IS drift state so day 1 does not blend with a prior patient's "yesterday".
         for attr in ('_daily_is_drift', '_daily_is_phase_shift',
                      '_prev_daily_is_drift', '_prev_daily_is_phase_shift'):
             if hasattr(self, attr):
@@ -1053,10 +840,6 @@ class T1DMSimulator:
 
         self._plan_day()
         self._generate_day_events()
-
-    # -----------------------------------------------------------------------
-    # Internal helpers
-    # -----------------------------------------------------------------------
 
     def _init_physiology(self, initial_bg: Optional[float]) -> None:
         """Fresh Padova state for ``self.patient``, its glucose set to the starting BG."""
@@ -1151,9 +934,7 @@ class T1DMSimulator:
             self._cho_gif[pad] += amount * gi_absorption_factor(
                 PADOVA_GI_REF if gi is None else gi)
             if curve_type == 'correction_carb':
-                # Tracked separately so the rescue branch can see its own
-                # carbs-on-board without counting meal carbs, which come with a
-                # bolus attached and would make the patient under-treat.
+                # Apart so the rescue recheck counts rescue carbs only; meal carbs carry a bolus.
                 self._rescue_totals[start_idx:end] += curve
         elif curve_type == 'basal':
             self._basal_totals[start_idx:end] += curve
@@ -1375,22 +1156,18 @@ class T1DMSimulator:
                           event=event, logged=logged, gi=float(gi))
 
     def _generate_year_holidays(self, year: int) -> None:
-        """Generate and store public holidays for the given simulation year.
-
-        Holidays are stratified across the year and never fall on weekends.
-        """
+        """Public holidays for a simulation year, stratified across it, never on weekends."""
         if year in self._holidays_generated_years:
             return
         self._holidays_generated_years.add(year)
         year_start = year * 365
         n_holidays = int(self.rng.integers(PUBLIC_HOLIDAYS_PER_YEAR_MIN,
                                             PUBLIC_HOLIDAYS_PER_YEAR_MAX + 1))
-        # Stratified: divide year into n_holidays segments, pick one weekday from each
         segment_size = 365.0 / n_holidays
         for i in range(n_holidays):
             seg_start = int(i * segment_size)
             seg_end = max(seg_start + 1, int((i + 1) * segment_size))
-            for _ in range(30):  # max attempts to find a weekday in this segment
+            for _ in range(30):
                 day_of_year = int(self.rng.integers(seg_start, seg_end))
                 abs_day = year_start + day_of_year
                 dow = (SIMULATION_START_DAY_OF_WEEK + abs_day) % 7
@@ -1417,21 +1194,17 @@ class T1DMSimulator:
         """Plan a day's schedule."""
         day = self.state.day_number
 
-        # Ensure holidays exist for this and next year
         current_year = day // 365
         for yr in range(current_year, current_year + 2):
             if yr not in self._holidays_generated_years:
                 self._generate_year_holidays(yr)
 
-        # Day-of-week and holiday status
         self.state.day_of_week = (SIMULATION_START_DAY_OF_WEEK + day) % 7
         self.state.is_holiday = day in self._holiday_set
 
-        # Check for rare event day
         rare_prob = RARE_EVENT_PROBABILITY
         self.state.is_rare_event_day = self.rng.random() < rare_prob
 
-        # Check for illness onset/continuation
         if not self.state.is_sick:
             sick_prob = ILLNESS_PROBABILITY_BASE * (1 - ILLNESS_HEALTH_WEIGHT * self.patient.lifestyle_consistency)
             if self.rng.random() < sick_prob:
@@ -1442,16 +1215,10 @@ class T1DMSimulator:
                 self.state.is_sick = False
                 self.state.illness_is_target = 1.0
 
-        # Gradually ramp illness IS factor toward target
         diff = self.state.illness_is_target - self.state.illness_is_factor
         self.state.illness_is_factor += diff * ILLNESS_IS_RAMP_RATE
 
-        # Daily IS drift — keep yesterday's values so the IS curve blends
-        # smoothly across the midnight transition rather than stepping.
-        # Drift magnitude scales with (1.5 - s4): consistent-lifestyle patients
-        # (sleep, diet, activity) have stabler insulin needs day-to-day; chaotic
-        # patients swing more. This is the dominant per-day perturbation, so
-        # gating it on s4 is what gives high-skill patients flat BG traces.
+        # Yesterday's drift is kept to blend across midnight; it scales with (1.5 - s4).
         self._prev_daily_is_drift = getattr(self, '_daily_is_drift', 0.0)
         self._prev_daily_is_phase_shift = getattr(self, '_daily_is_phase_shift', 0.0)
         drift_sigma = IS_DAILY_DRIFT_SIGMA * (1.5 - self.patient.lifestyle_consistency)
@@ -1467,9 +1234,7 @@ class T1DMSimulator:
         is_weekend = s.day_of_week >= 5   # Saturday or Sunday
         is_special_day = is_weekend or s.is_holiday
 
-        # Determine effective skills for today
         if s.is_rare_event_day:
-            # On rare days, all skills are degraded
             skill_penalty = RARE_EVENT_SKILL_REDUCTION + self.rng.random() * 0.3
             eff_s1 = max(0.05, p.dietary_discipline - skill_penalty)
             eff_s3 = max(0.05, p.dosing_competence - skill_penalty)
@@ -1479,7 +1244,6 @@ class T1DMSimulator:
             eff_s3 = p.dosing_competence
             eff_s4 = p.lifestyle_consistency
 
-        # Wake time for today — weekends/holidays shift it later
         wake_sigma = WAKE_TIME_SIGMA_BASE / (0.3 + 0.7 * eff_s4)
         if s.is_rare_event_day:
             wake_sigma *= 3.0
@@ -1493,61 +1257,32 @@ class T1DMSimulator:
             self.rng.normal(SLEEP_DURATION_MEAN_HOURS, SLEEP_DURATION_SIGMA_HOURS),
             4.0, 12.0,
         ))
-        # Bedtime = wake + (24 - sleep_hours) so sleep duration is honored.
-        # Floor on awake time prevents pathological "wakes up, immediately sleeps".
+        # The awake floor prevents "wakes up, immediately sleeps".
         awake_hours = max(8.0, 24.0 - sleep_hours)
         sleep_idx = day_start_idx + int((today_wake + awake_hours) * 60 / DT_MINUTES)
 
-        # Store wake/sleep for the day
         self._today_wake_idx = wake_idx
         self._today_sleep_idx = sleep_idx
 
-        # --- Anomalous event flag for the day ---
         anomalous_today = self.rng.random() < ANOMALOUS_EVENT_PROBABILITY
         anomalous_applied = False  # Only apply to first eligible event
 
-        # --- Basal insulin ---
-        # Slow basal adjustment based on recent BG history (patient learns over days).
-        # Uses a 3-day rolling mean so single bad days don't whipsaw the dose,
-        # but persistent over- or under-dosing self-corrects within a couple
-        # weeks. Tight dead-band (110-130) around the TIR midpoint — without
-        # the lower bound a persistently low-but-not-hypo mean (e.g. 95 mg/dL)
-        # never triggers a downward basal adjustment, so sensitive skilled
-        # patients spend ~30% in TBR forever.
+        # Basal self-adjustment on a 3-day rolling mean; the patient learns over days.
         basal_adjustment = 1.0
         if len(self.state.bg_history) > 0:
             rolling_window = min(len(self.state.bg_history), 3 * STEPS_PER_DAY)
             recent_bg = self.state.bg_history[-rolling_window:]
             recent_mean = np.mean(recent_bg)
-            # Also track a 1-day mean so a single bad day above 220 triggers
-            # the extreme-boost without waiting for the 3-day rolling mean to
-            # catch up. Real patients react to "yesterday I was stuck high
-            # all day", not to a 3-day average.
+            # A 1-day mean lets one stuck-high day trigger the boost before the 3-day mean follows.
             one_day_window = min(len(self.state.bg_history), STEPS_PER_DAY)
             one_day_mean = float(np.mean(self.state.bg_history[-one_day_window:]))
 
-            # Dead-band widened from 110-130 to 115-150 in combination with
-            # the faster BASAL_DRIFT_ALPHA. The faster alpha helps stuck-high
-            # patients recover, but at the old narrow band it also over-corrected
-            # mildly-high (130-150) patients, driving them straight into hypo
-            # via too-aggressive basal. The wider dead-band leaves the 115-150
-            # range alone (real clinicians don't push basal for a 140 mean BG
-            # — that's already in TIR), while still aggressively addressing
-            # truly hyper (>150) or hypo-leaning (<115) patterns.
+            # Dead-band 115-150: clinicians do not push basal for a mean of 140, already in TIR.
             if recent_mean > 150:
-                # Skill scales only partially on the upward path — chronically-high
-                # patients eventually self-correct regardless of skill (clinician
-                # visits, symptoms, fatigue from hyperglycemia). Otherwise low-skill
-                # IR patients get stuck above 220 for weeks.
+                # Skill scales only partly upward: chronically high patients self-correct anyway.
                 overshoot = min((recent_mean - 150) / 80.0, 1.0)
                 skill_factor = 0.4 + 0.6 * eff_s3   # baseline 40% + up to 100%
-                # Extreme-high relief: a patient running high for multiple days is
-                # in clinical-emergency territory and behavior shifts (urgent care
-                # visit, doctor call, friend/family intervention). Boost the ratio
-                # so multi-day hyper streaks recover in 2-3 days rather than 10.
-                # Trigger lowered 220→200 so patients stuck in the 200-250 zone
-                # (the dominant TAR2 contributor) get basal escalation instead of
-                # sitting there until basal-drift catches up.
+                # Above a 200 mean, urgent action shortens hyper streaks to 2-3 days, not 10.
                 trigger_mean = max(recent_mean, one_day_mean)
                 if trigger_mean > 200:
                     extreme_boost = 1.0 + 0.5 * min(1.0, (trigger_mean - 200) / 50.0)
@@ -1555,41 +1290,18 @@ class T1DMSimulator:
                     extreme_boost = 1.0
                 basal_adjustment = 1.0 + overshoot * (BASAL_CORRECTION_MAX_ADJUSTMENT * skill_factor) * extreme_boost
             elif recent_mean < 115:
-                # Downward path keeps full skill scaling — low-skill patients
-                # tend to ignore mild lows ("just eat something") rather than
-                # cut basal.
+                # Full skill scaling downward: low-skill patients just eat instead of cutting basal.
                 undershoot = min((115 - recent_mean) / 50.0, 1.0)
                 basal_adjustment = 1.0 - undershoot * (BASAL_CORRECTION_MAX_ADJUSTMENT * eff_s3)
 
-        # Accumulate the reactive adjustment's *delta* into a persistent drift
-        # so persistent under/over-dosing shifts the base dose beyond the
-        # per-day cap. Real patients (with clinician input) tighten basal in
-        # days, not months — at alpha=0.20 a chronically-high patient with
-        # daily adjustment=1.22 adds (1.22 - 1.0) * 0.20 = 0.044 per day,
-        # reaching the 1.8 mark in ~18 days and 2.5 cap in ~34 days, vs ~45
-        # days previously. Combined with the reactive adjustment that's an
-        # effective ~120-160% boost — enough to break the most severely
-        # under-dosed IR patients out of stuck-high BG within a clinically
-        # plausible window.
+        # Accumulate the adjustment's delta into a persistent drift beyond the per-day cap.
         BASAL_DRIFT_ALPHA = 0.20
-        # Drift cap widened from 1.8 → 2.5 on the upward side: small / IR
-        # patients whose initial basal_dose drew near the lower clamp (5 U)
-        # could be stuck 30-40% under the ideal even with maximum drift, leading
-        # to multi-day hyper streaks. 2.5× headroom lets them recover within a
-        # reasonable window. Lower bound stays at 0.5 — no symmetric reason
-        # to widen it and it would re-open the sensitive-patient TBR drift.
+        # Headroom up lets under-dosed patients recover; a lower floor would re-open TBR drift.
         s.basal_dose_drift = float(np.clip(
             s.basal_dose_drift + BASAL_DRIFT_ALPHA * (basal_adjustment - 1.0),
             0.5, 1.6))
 
-        # --- Schedule all basals that fall inside today's window ---
-        # Real glargine and degludec are dosed once daily, so the injection
-        # cadence is basal_dose_interval_hours (24h) regardless of the
-        # analogue's PK action duration. Each once-daily dose delivers the
-        # full 24h basal_dose (per_dose_factor = 1.0), so 24h-average delivery
-        # stays at p.basal_dose / 24h and the HGO/ICR balance is unchanged.
-        # The analogue's action_hours (73h, 101h, 133h) drives the PK curve
-        # length, so each dose overlaps the next several.
+        # Once-daily injections: each delivers the full 24 h basal_dose (per_dose_factor = 1.0).
         day_end_idx = day_start_idx + STEPS_PER_DAY
         basal_interval_steps = max(1, int(p.basal_dose_interval_hours * 60 / DT_MINUTES))
         per_dose_factor = p.basal_dose_interval_hours / 24.0
@@ -1630,7 +1342,6 @@ class T1DMSimulator:
             # The habitual slot advances, missed or not; jitter never accumulates into it.
             s.next_basal_due_idx += basal_interval_steps
 
-        # --- Meals ---
         if s.is_rare_event_day:
             if self.rng.random() < 0.3:
                 n_meals = max(0, self.rng.poisson(1))
@@ -1654,7 +1365,6 @@ class T1DMSimulator:
                 offset = self.rng.uniform(snack_lo, snack_hi)
                 carb_mean = SNACK_CARB_MEAN
 
-            # Meal timing jitter: poor dietary discipline adds variance
             jitter_sigma = p.meal_jitter_sigma_min * (1.0 + 0.5 * (1.0 - eff_s1))
             if s.is_rare_event_day:
                 jitter_sigma *= 3.0
@@ -1664,7 +1374,6 @@ class T1DMSimulator:
             meal_time = today_wake + offset + jitter / 60.0
             meal_idx = max(self.state.current_idx, day_start_idx + int(meal_time * 60 / DT_MINUTES))
 
-            # Carb amount
             discipline_factor = 1.0 - MEAL_CARB_DISCIPLINE_SCALE * eff_s1
             weekend_factor = 1.0
             if is_special_day:
@@ -1687,10 +1396,6 @@ class T1DMSimulator:
                 'gi': gi,
             }
 
-            # Delayed-meal HGO rebound: large meals trigger a positive HGO bump
-            # 3.5-5.5h later from delayed gluconeogenesis (amino acids) and cortisol
-            # response. This is the mechanism behind nocturnal hyperglycemia
-            # after a big dinner.
             if carb_amount > DELAYED_HGO_MEAL_THRESHOLD_GRAMS:
                 excess = carb_amount - DELAYED_HGO_MEAL_THRESHOLD_GRAMS
                 magnitude = min(DELAYED_HGO_MAX_BUMP, DELAYED_HGO_PER_GRAM * excess)
@@ -1786,21 +1491,13 @@ class T1DMSimulator:
             end_idx = stress_idx + int(duration_hours * 60 / DT_MINUTES)
             s.stress_effects.append((stress_idx, end_idx, is_factor))
 
-        # Sort events by time
         self._pending_events.sort(key=lambda x: x[0])
 
     def _site_quality(self, s4: float) -> float:
-        """Per-dose injection site absorption multiplier.
+        """Per-dose injection site absorption multiplier centred on 1.0 (<1 scarred, >1 surge).
 
-        Patients with low lifestyle_consistency (s4) rotate sites poorly and
-        develop lipohypertrophy, leading to higher dose-to-dose variance.
-        Returns a multiplier centered on 1.0; values <1 represent poorly
-        absorbing scarred sites, >1 the rare hyper-absorbing surge.
-
-        Scaling is super-linear in (1.5 - s4) so high-s4 patients converge
-        toward near-perfect absorption — necessary to keep their TBR/TAR low
-        once correction frequency goes up (frequent corrections * high site
-        variance = overshoot lows).
+        Sigma is super-linear in (1.5 - s4): frequent corrections times high site variance
+        would overshoot into lows, so high-s4 patients converge to near-perfect absorption.
         """
         sigma = SITE_QUALITY_SIGMA_BASE * (1.5 - s4) ** 1.8
         return float(np.clip(self.rng.normal(1.0, sigma),
@@ -1812,12 +1509,9 @@ class T1DMSimulator:
         postprandial insulin resistance and per-step noise."""
         s = self.state
 
-        # Time of day in hours
         hour = (time_idx * DT_MINUTES / 60.0) % 24.0
 
-        # Smooth blend of yesterday's drift/phase into today's over the first
-        # IS_DRIFT_TRANSITION_HOURS (smooth-step easing). This prevents the
-        # IS curve from stepping at midnight when the daily randoms change.
+        # Smooth-step blend of yesterday's drift and phase, so IS does not step at midnight.
         if hour < IS_DRIFT_TRANSITION_HOURS:
             raw = hour / IS_DRIFT_TRANSITION_HOURS
             blend = 0.5 - 0.5 * np.cos(raw * np.pi)
@@ -1827,10 +1521,7 @@ class T1DMSimulator:
             drift = self._daily_is_drift
             phase_shift = self._daily_is_phase_shift
 
-        # Diurnal pattern. The returned value is an *insulin
-        # resistance* factor (higher = less glucose cleared per unit insulin —
-        # see BG-delta formula in generate()). Morning and evening cortisol
-        # peaks raise resistance; deep-sleep around 2am lowers it.
+        # The result is an insulin RESISTANCE factor: higher clears less glucose per unit insulin.
         morning = IS_MORNING_AMPLITUDE * np.exp(-0.5 * ((hour - IS_MORNING_PEAK_HOUR - phase_shift) / 2.0) ** 2)
         evening = IS_EVENING_AMPLITUDE * np.exp(-0.5 * ((hour - IS_EVENING_PEAK_HOUR) / 2.5) ** 2)
         night_hour = hour if hour < 12 else hour - 24
@@ -1839,13 +1530,10 @@ class T1DMSimulator:
 
         is_val = diurnal * (1.0 + drift)
 
-        # Illness — always apply the factor. It rests at 1.0 when healthy and
-        # ramps smoothly toward 1.0 after recovery (and away from 1.0 at onset),
-        # so IS doesn't step at midnight when is_sick toggles.
+        # Always applied; it ramps to and from 1.0, so IS does not step when is_sick toggles.
         is_val *= s.illness_is_factor
 
-        # Stress IS effect (transient insulin resistance from cortisol/adrenaline).
-        # Envelope blends the factor in/out around 1.0 (no effect).
+        # Stress IS effect; the envelope blends the factor in and out around 1.0.
         stress_ramp_steps = int(STRESS_IS_RAMP_HOURS * 60 / DT_MINUTES)
         stress_factor = 1.0
         active_stress = []
@@ -1861,28 +1549,20 @@ class T1DMSimulator:
         if stress_factor > 1.0:
             is_val *= stress_factor
 
-        # Glucotoxicity: sustained hyperglycemia transiently raises IR via the
-        # 3h BG EMA. Above GLUCOTOX_BG_THRESHOLD, IR climbs linearly toward
-        # GLUCOTOX_MAX_IS_INCREASE at GLUCOTOX_BG_FOR_MAX. Closes a positive
-        # feedback loop: high BG → harder to bring down.
+        # Glucotoxicity: IR climbs linearly with the 3 h BG EMA, saturating at GLUCOTOX_BG_FOR_MAX.
         if s.glucotox_bg_ema > GLUCOTOX_BG_THRESHOLD:
             excess = s.glucotox_bg_ema - GLUCOTOX_BG_THRESHOLD
             span = GLUCOTOX_BG_FOR_MAX - GLUCOTOX_BG_THRESHOLD
             intensity = min(1.0, excess / span)
             is_val *= (1.0 + GLUCOTOX_MAX_IS_INCREASE * intensity)
 
-        # Postprandial insulin resistance: T1DM patients lack the incretin /
-        # GLP-1 sensitivity boost non-diabetics get with a meal, so the
-        # absorbing-carb state is if anything mildly insulin-RESISTANT. While
-        # carbs are absorbing, raise IR (insulin clears glucose less effectively).
-        # Saturates with active carb load, peaks at POSTPRANDIAL_IR_PENALTY_FACTOR.
+        # Postprandial IR: absorbing carbs make insulin clear glucose less effectively, never more.
         if active_carb > 0.0:
             penalty = POSTPRANDIAL_IR_PENALTY_FACTOR * active_carb / (POSTPRANDIAL_IR_PENALTY_HALF + active_carb)
             is_val *= (1.0 + penalty)
 
-        # Fast noise via AR(1) — same stationary σ as the previous independent
-        # draw, but with ~22 min correlation half-life so IS swings are smooth.
-        self._ar_is = (NOISE_AR1_RHO_METABOLIC * self._ar_is
+        # Fast noise via AR(1), ~22 min correlation half-life, so IS swings are smooth.
+        self._ar_is =(NOISE_AR1_RHO_METABOLIC * self._ar_is
                        + NOISE_AR1_INNOV_METABOLIC * self.rng.normal(0, IS_FAST_NOISE_SIGMA))
         is_val *= (1.0 + self._ar_is)
 
@@ -1890,10 +1570,8 @@ class T1DMSimulator:
 
     def _compute_cgm_observation(self, sensed_bg: float) -> float:
         """The CGM reading: Padova's interstitial glucose times AR(1) proportional noise."""
-        # AR(1) sensor noise: real CGMs show smoothly-drifting offsets over
-        # 30-60 min windows, not white-noise spikes. The Perlin-like wobble is
-        # produced by ρ=0.92 (~42 min half-life) with σ scaled by BG.
-        self._ar_cgm = (NOISE_AR1_RHO_SENSOR * self._ar_cgm
+        # AR(1) sensor noise: real CGMs drift smoothly over 30-60 min, not in white-noise spikes.
+        self._ar_cgm =(NOISE_AR1_RHO_SENSOR * self._ar_cgm
                         + NOISE_AR1_INNOV_SENSOR * self.rng.normal(0, CGM_NOISE_FRACTION))
         observed = sensed_bg * (1.0 + self._ar_cgm)
         return np.clip(observed, BG_CLAMP_MIN, BG_CLAMP_MAX)
@@ -1932,17 +1610,12 @@ class T1DMSimulator:
 
         s.last_cgm_check_idx = time_idx
 
-        # Compute insulin on board (IOB) from the pre-accumulated insulin array.
-        # This is O(n_future) with numpy, faster than iterating active_curves.
         if time_idx < len(self._bolus_totals):
             iob = float(np.sum(self._bolus_totals[time_idx:]))
         else:
             iob = 0.0
 
-        # Skill-scaled correction thresholds: attentive/competent patients act on
-        # smaller excursions while unskilled patients tolerate more excursion
-        # before acting. Mild offsets — large offsets caused skilled patients to
-        # over-correct frequently and rebound into hypo.
+        # Skilled patients act on smaller excursions; large offsets rebound them into hypo.
         skill_avg = (p.attentiveness + p.dosing_competence) / 2.0
         # The low side is the per-patient hypo_threshold; skill only pulls the high side in.
         eff_low_thresh = p.hypo_threshold
@@ -1950,7 +1623,6 @@ class T1DMSimulator:
         if p.modality == "aid":
             eff_high_thresh += AID_MANUAL_CORRECTION_LIFT
 
-        # --- Handle hypoglycemia ---
         if s.bg_observed < eff_low_thresh:
             # Rule-of-15: a rescue inside the refractory would stack carbs on carbs not yet acting.
             refractory_min = SEVERE_HYPO_REFRACTORY_MIN if severe_hypo else HYPO_CORRECTION_REFRACTORY_MIN
@@ -1958,11 +1630,7 @@ class T1DMSimulator:
             if time_idx - s.last_hypo_correction_idx < refractory_steps:
                 return
 
-            # Rule-of-15 recheck: account for rescue glucose still absorbing and
-            # bolus insulin still acting before deciding whether to eat more, and
-            # how much. Skill-scaled, and a rage-eat roll — likelier the less
-            # competent the patient — discards the arithmetic entirely; a
-            # frightened patient at 40 eats the whole packet.
+            # Rule-of-15 recheck; a rage-eat roll, likelier if less competent, skips the arithmetic.
             rescue_cob = (float(np.sum(self._rescue_totals[time_idx:]))
                           if time_idx < len(self._rescue_totals) else 0.0)
             rage_eat = self.rng.random() < RAGE_EAT_PROBABILITY_BASE * (1.0 - p.dosing_competence)
@@ -1982,22 +1650,12 @@ class T1DMSimulator:
             correction_grams = max(HYPO_RESCUE_MIN_GRAMS, deficit / RESCUE_BELIEVED_RISE_PER_G * (
                 HYPO_RESCUE_DEFICIT_GAIN + p.panic_factor * HYPO_RESCUE_PANIC_GAIN))
 
-            # Hypo correction uses fast-acting carbs (glucose tablets / juice)
             curve = gamma_curve(correction_grams, *gi_gamma_params(RESCUE_CARB_GI))
             logged, logged_event = self._logged_carb(correction_grams, RESCUE_CARB_GI,
                                                      log_prob=p.rescue_log_prob)
             self.inject_curve(curve, time_idx, 'correction_carb',
                               f'Hypo correction {correction_grams:.0f}g',
                               event=logged_event, logged=logged, gi=RESCUE_CARB_GI)
-            # Slow-carb follow-up snack: standard clinical advice after a
-            # rescue is "treat the low, then eat a small carb+protein snack"
-            # to keep glucose coming while the active bolus continues to act.
-            # Without this the sawtooth recurs: BG climbs from the fast carbs,
-            # then drops again 60-90 min later when fast carbs are gone but
-            # the meal bolus is still working. Skill-gated — only attentive
-            # patients remember the follow-up; low-skill patients just eat the
-            # fast carbs and re-hypo. Amount scales with the rescue dose so
-            # severe-hypo cascades get a proportional tail.
             if HYPO_FOLLOWUP_FRACTION > 0 and skill_avg > HYPO_FOLLOWUP_SKILL_THRESHOLD:
                 followup_grams = correction_grams * HYPO_FOLLOWUP_FRACTION
                 followup_curve = gamma_curve(followup_grams, *gi_gamma_params(HYPO_FOLLOWUP_GI))
@@ -2008,51 +1666,31 @@ class T1DMSimulator:
                                   event=logged_event, logged=logged, gi=HYPO_FOLLOWUP_GI)
             s.last_hypo_correction_idx = time_idx
 
-            # Scale down basal insulin for the next ~90 min after any hypo
-            # correction (awake or asleep). Real patients respond to a hypo by
-            # also reducing future basal coverage — pump suspend / temp basal
-            # for pump users, skipping the next basal injection for MDI — not
-            # just by eating. Without this scale-down the forward basal pipeline
-            # keeps clearing glucose as fast as the patient eats, producing a
-            # sawtooth of repeated snacks that never bring BG back to range.
+            # Basal stand-down after any hypo correction, awake or asleep.
             suspend_steps = int(POST_HYPO_BASAL_SUSPEND_DURATION_HOURS * 60 / DT_MINUTES)
-            # Each correction adds a fresh sin² envelope anchored at the
-            # current step. Overlapping envelopes are combined by taking the
-            # min factor at each step, so the transition stays smooth no
-            # matter how often corrections fire.
+            # Each correction adds a sin^2 envelope at this step; overlapping ones combine by min.
             if p.modality != "aid":  # an AID controller already suspends on the prediction
                 s.post_hypo_basal_suspend_windows.append(
                     (time_idx, time_idx + suspend_steps))
 
-            # After a SEVERE hypo correction, recheck soon (don't wait the full
-            # CGM interval). Mild hypos keep the normal cadence so they linger
-            # naturally — what we're killing here is the dangerous tail, not
-            # all sub-70 time.
+            # After a SEVERE hypo, recheck in 15 min; mild hypos keep the normal cadence.
             if severe_hypo:
                 recheck_steps = max(1, 15 // DT_MINUTES)
                 s.last_cgm_check_idx = time_idx - check_interval_steps + recheck_steps
 
-        # --- Handle hyperglycemia ---
         elif s.bg_observed > eff_high_thresh:
             steps_since_correction = time_idx - s.last_correction_idx
-            # Urgency divides patience: 1.0 at BG_HIGH_THRESHOLD (175), 2.0 at 225, 3.0 at 275.
+            # Urgency divides patience: 1.0 at BG_HIGH_THRESHOLD, +1 per 50 mg/dL above, max 3.
             urgency = min(3.0, 1.0 + max(0.0, (s.bg_observed - BG_HIGH_THRESHOLD) / 50.0))
             patience_steps = int(p.patience_time_min / (DT_MINUTES * urgency))
 
             if steps_since_correction >= patience_steps:
-                # IOB-aware correction: subtract a baseline 70% of expected IOB drop for
-                # everyone (real pump users always see a "remaining active insulin" estimate)
-                # plus a skill-scaled bonus up to 30%. Without the baseline floor, low-skill
-                # patients stacked corrections and crashed (TBR ~10% against OhioT1DM's ~3%).
+                # MDI counts 70% of the IOB drop plus up to 30% by skill; a pump shows all of it.
                 iob_equiv_bg_drop = iob * p.correction_factor
                 iob_awareness = 1.0 if p.modality != "mdi" else 0.7 + 0.3 * p.dosing_competence
                 iob_consideration = iob_equiv_bg_drop * iob_awareness
                 adjusted_excess = max(0.0, (s.bg_observed - BG_TARGET) - iob_consideration)
-                # Only correct when there is genuine excess above the IOB-aware
-                # target. Skilled patients have eff_high_thresh dip below BG_TARGET
-                # (175 - 25*skill_avg < 158 for skill_avg > 0.68), so this branch can
-                # fire with adjusted_excess == 0; without this guard the max(0.5, ..)
-                # floor would inject a spurious 0.5U bolus into an already-in-range BG.
+                # Nothing to correct once IOB covers the excess; the 0.5 U floor would still dose.
                 if adjusted_excess > 0.0:
                     correction_dose = adjusted_excess / p.correction_factor
                     correction_dose *= (1 + self.rng.normal(0, p.carb_count_error_sigma * 0.5))
@@ -2069,13 +1707,11 @@ class T1DMSimulator:
                         self._inject_correction(correction_dose, time_idx, 'Correction')
                         s.last_correction_idx = time_idx
 
-        # --- Trend-based anticipatory corrections ---
         elif len(s.bg_obs_history) >= TREND_CORRECTION_WINDOW_STEPS:
             steps_since_correction = time_idx - s.last_correction_idx
             patience_steps = int(p.patience_time_min / DT_MINUTES)
             if steps_since_correction >= patience_steps:
-                # Slope from the CGM-observed history (bg_obs_history), not true BG:
-                # the patient can only act on what the sensor shows.
+                # Slope of the CGM history, not true BG: the patient acts on what the sensor shows.
                 window = s.bg_obs_history[-TREND_CORRECTION_WINDOW_STEPS:]
                 trend = (window[-1] - window[0]) / (TREND_CORRECTION_WINDOW_STEPS - 1)
 
@@ -2093,17 +1729,13 @@ class T1DMSimulator:
                 elif (trend < TREND_LOW_RATE_THRESHOLD and
                           s.bg_observed < TREND_LOW_BG_MAX and
                           s.bg_observed >= eff_low_thresh):
-                    # Honor the hypo-correction refractory — otherwise a trend-low
-                    # snack and a regular hypo correction can fire ~5 min apart
-                    # on the same dipping BG, double-stacking carbs and creating
-                    # post-correction overshoots.
+                    # Honor the hypo refractory so a trend snack and a rescue do not stack carbs.
                     refractory_steps = int(HYPO_CORRECTION_REFRACTORY_MIN / DT_MINUTES)
                     if time_idx - s.last_hypo_correction_idx < refractory_steps:
                         return
                     if self.rng.random() < p.attentiveness:
                         correction_grams = float(np.clip(
                             abs(trend) * TREND_CORRECTION_WINDOW_STEPS * 2.0, 5.0, 20.0))
-                        # Pre-emptive low correction uses fast-acting carbs
                         curve = gamma_curve(correction_grams, *gi_gamma_params(RESCUE_CARB_GI))
                         logged, logged_event = self._logged_carb(
                             correction_grams, RESCUE_CARB_GI, log_prob=p.unbolused_log_prob)
@@ -2113,16 +1745,11 @@ class T1DMSimulator:
                         s.last_hypo_correction_idx = time_idx
 
     def generate(self) -> dict:
-        """
-        Generate one time step (DT_MINUTES).
-        Returns a dict with all factor values and BG delta for this step.
-        Like rand() in C - call repeatedly to advance.
-        """
+        """One DT_MINUTES step; returns a dict of the step's channels and BG delta."""
         idx = self.state.current_idx
         s = self.state
         p = self.patient
 
-        # Check if we need to plan a new day
         if idx > 0 and idx % STEPS_PER_DAY == 0:
             s.day_number += 1
             self._plan_day()
@@ -2133,7 +1760,6 @@ class T1DMSimulator:
                 self._today_wake_idx += STEPS_PER_DAY
                 self._today_sleep_idx += STEPS_PER_DAY
 
-        # --- Activate pending events ---
         while (self.behaviour_enabled and self._pending_events
                and self._pending_events[0][0] <= idx):
             event_time, event_type, event_data = self._pending_events.pop(0)
@@ -2183,8 +1809,7 @@ class T1DMSimulator:
         if p.modality != "mdi":
             self._pump_step(idx)
 
-        # --- Read per-step contributions from pre-computed accumulation arrays (O(1)) ---
-        total_carb = float(self._carb_totals[idx]) if idx < len(self._carb_totals) else 0.0
+        total_carb =float(self._carb_totals[idx]) if idx < len(self._carb_totals) else 0.0
         logged_carb = (float(self._logged_carb_totals[idx])
                        if idx < len(self._logged_carb_totals) else 0.0)
         basal_step = float(self._basal_totals[idx]) if idx < len(self._basal_totals) else 0.0
@@ -2256,19 +1881,14 @@ class T1DMSimulator:
         s.bg = float(np.clip(self._padova.bg, BG_CLAMP_MIN, BG_CLAMP_MAX))
         bg_delta = s.bg - bg_prev
 
-        # Update glucotoxicity BG EMA (slow, ~3h half-life). Drives transient
-        # IR when chronically elevated.
         glucotox_alpha = 1.0 - 0.5 ** (DT_MINUTES / (GLUCOTOX_BG_EMA_HALF_LIFE_HOURS * 60.0))
         s.glucotox_bg_ema = glucotox_alpha * s.bg + (1.0 - glucotox_alpha) * s.glucotox_bg_ema
 
-        # CGM observation
         s.bg_observed = self._compute_cgm_observation(self._padova.gsub)
 
-        # --- Patient behavior (check and correct) ---
         if self.behaviour_enabled:
             self._check_and_correct(idx)
 
-        # --- Record history ---
         s.bg_history.append(s.bg)
         s.bg_obs_history.append(s.bg_observed)
         s.carb_curve_history.append(total_carb)
@@ -2277,7 +1897,6 @@ class T1DMSimulator:
         s.hgo_history.append(hgo_value)
         s.delta_history.append(bg_delta)
 
-        # Advance
         s.current_idx = idx + 1
 
         time_hours = (idx * DT_MINUTES) / 60.0
@@ -2356,10 +1975,6 @@ class T1DMSimulator:
             'panic_factor': f'{p.panic_factor:.2f}',
         }
 
-
-# ============================================================================
-# QUICK TEST
-# ============================================================================
 
 if __name__ == '__main__':
     sim = T1DMSimulator(seed=42)

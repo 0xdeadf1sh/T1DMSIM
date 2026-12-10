@@ -1,11 +1,4 @@
-"""
-Tests for gamma_curve and basal_curve generation utilities.
-
-Verifies that:
-- gamma_curve produces arrays whose sum equals total_amount
-- basal_curve produces a Bateman PK curve whose sum equals total_amount
-- Both curves have correct shapes and non-negative values
-"""
+"""Tests for gamma_curve and basal_curve: area equals total_amount, shape, non-negativity."""
 
 import numpy as np
 import pytest
@@ -85,31 +78,25 @@ class TestBasalCurve:
         curve = basal_curve(total_amount=20.0, duration_minutes=1560.0)
         peak = int(np.argmax(curve))
         steps_per_hour = 60 // DT_MINUTES
-        # Single broad interior peak near the analytic tmax, not a plateau or a
-        # boundary spike.
+        # Single broad interior peak near the analytic tmax, not a plateau or a boundary spike.
         assert 4 * steps_per_hour < peak < 10 * steps_per_hour, (
             f"peak at step {peak} should sit near tmax≈5.3h")
-        # Rises from ~0 and the smootherstep tail clips back toward 0.
         assert curve[0] < 0.2 * curve[peak], "curve should rise from ~0"
         assert curve[-1] < 0.2 * curve[peak], "tail-clip should taper toward 0"
-        # Unimodal: monotone up to the peak, monotone down after it.
         assert np.all(np.diff(curve[:peak + 1]) >= -1e-9), "should rise to the peak"
         assert np.all(np.diff(curve[peak:]) <= 1e-9), "should fall after the peak"
 
     def test_amount_semantics_not_rate(self):
-        """total_amount is an area (an amount), not a rate.
+        """total_amount is an area, not a rate.
 
-        The curve's sum is invariant to duration, so the per-step mean scales
-        DOWN as duration grows — the opposite of a rate, which would hold the
-        per-step value fixed and inflate the area with duration. This is what
-        actually catches passing a units/hour rate where an amount is expected
-        (that bug would make the longer curve's sum scale with duration).
+        The sum is invariant to duration, so the per-step mean shrinks as duration grows.
+        A units/hour rate passed as an amount would make the longer curve's sum scale instead.
         """
         short = gamma_curve(40.0, k=2.0, theta=15.0, duration_minutes=120.0)
         long = gamma_curve(40.0, k=2.0, theta=15.0, duration_minutes=600.0)
         assert abs(short.sum() - 40.0) < 1e-6
-        assert abs(long.sum() - 40.0) < 1e-6           # same area despite 5x duration
-        assert long.mean() < 0.5 * short.mean()         # per-step shrinks with duration
+        assert abs(long.sum() - 40.0) < 1e-6
+        assert long.mean() < 0.5 * short.mean()
 
         basal_short = basal_curve(total_amount=20.0, duration_minutes=780.0)
         basal_long = basal_curve(total_amount=20.0, duration_minutes=1560.0)
@@ -119,7 +106,7 @@ class TestBasalCurve:
 
 
 class TestSpecCurveTable:
-    """SPEC/invariants.md §5 pins these numbers; T1DMDROID's golden vectors are generated from them."""
+    """SPEC/invariants.md §5 pins these numbers; T1DMDROID's golden vectors derive from them."""
 
     def test_gi_gamma_params(self):
         from simulator import gi_gamma_params
@@ -160,8 +147,10 @@ class TestSpecCurveTable:
                 assert curve[-1] == 0.0 and tail_drop < 0.07 * curve.max(), f"{name} {dose} U"
 
     def test_daily_basal_has_no_corner_at_injection(self):
-        """Once-daily doses summed at steady state: the slope change per step stays under 0.5% of the mean level.
-        Without the onset ease-in, glargine U100 turns by 4.9% at each injection."""
+        """Summed once-daily doses at steady state turn by under 0.5% of the mean per step.
+
+        Without the onset ease-in, glargine U100 turns by 4.9% at each injection.
+        """
         from simulator import BASAL_VARIANTS
         steps_per_day = 24 * 60 // DT_MINUTES
         for name, v in BASAL_VARIANTS.items():

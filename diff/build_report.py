@@ -1,28 +1,7 @@
-"""Comprehensive statistical comparison of T1DMSIM vs three real CGM corpora.
+"""Statistical comparison of T1DMSIM with OhioT1DM, ShanghaiT1DM and AZT1D.
 
-Compares the simulator output against OhioT1DM, ShanghaiT1DM, and AZT1D.
-
-Produces:
-  diff/stats.json        — all computed numbers
-  diff/figures/*.png     — figure set referenced from README.md
-  diff/README.md         — templated markdown report (regenerated from stats)
-
-The analysis intentionally goes beyond scripts/compare_all_datasets.py and the
-existing README comparison block:
-
-  - full percentile table + central moments (skew, excess kurtosis)
-  - Kolmogorov-Smirnov, Wasserstein-1, Jensen-Shannon distances between BG
-    distributions
-  - LBGI / HBGI (Kovatchev risk indices), J-index, M-value, MAGE, CONGA-1h,
-    CONGA-4h, MODD
-  - autocorrelation across lags 5 min → 24 h
-  - Δ-BG distribution (rate of change) moments and percentiles
-  - hour-of-day mean ± 1σ envelopes
-  - episode-level metrics: count/day, full duration percentiles, time-to-recover
-  - per-patient TIR/TBR scatter (heterogeneity inside each cohort)
-  - AZT1D-only insulin / carb behaviour panel (basal-rate distribution, bolus
-    type breakdown, correction-vs-meal split, carbs / boluses per day)
-  - cohort summary tables in JSON keyed by metric
+Writes diff/stats.json (all computed numbers), diff/figures/*.png and diff/README.md
+(the templated report, regenerated from the stats).
 """
 from __future__ import annotations
 
@@ -57,25 +36,18 @@ from simulator import SIMULATOR_WARMUP_HOURS, T1DMSimulator  # noqa: E402
 import extended_stats as es  # noqa: E402
 
 
-# ----- palette -----
-# Four cohorts: three real (Ohio, Shanghai, AZT1D) plus the simulator.
 COL = {"Ohio": "#1f77b4", "Shanghai": "#ff7f0e",
        "AZT1D": "#2ca02c", "Sim": "#d62728"}
 ORDER = ["Ohio", "Shanghai", "AZT1D", "Sim"]
 REAL_ORDER = ["Ohio", "Shanghai", "AZT1D"]
 
 
-# ============================================================================
-# Glycemic metrics
-# ============================================================================
 def kovatchev_risk(bg):
     """LBGI / HBGI per Kovatchev (1997). Operates on mg/dL, ignores NaN."""
     bg = bg[~np.isnan(bg)]
     if len(bg) == 0:
         return float("nan"), float("nan")
-    # Clinical domain floor is 20 mg/dL (SPEC/invariants.md; T1DMDROID's
-    # CLINICAL_BG_CLAMP_MIN). The old 1.0 was an ln() safety net, unreachable
-    # while BG could not fall below 40 and reachable now.
+    # 20 mg/dL is the clinical domain floor (SPEC/invariants.md, CLINICAL_BG_CLAMP_MIN).
     f = 1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
     rl = 10 * np.minimum(f, 0.0) ** 2  # left (hypo) risk
     rh = 10 * np.maximum(f, 0.0) ** 2  # right (hyper) risk
@@ -140,32 +112,15 @@ def modd(times, bg, step_min):
 
 
 def sample_entropy(x, m=2, r_frac=0.2, step_min=5, interval_min=15, max_pts=4000):
-    """Sample entropy SampEn(m, r), r = r_frac * std(x), measured at a FIXED
-    effective sampling interval (`interval_min`) so it is comparable across records
-    of different length and native cadence.
+    """Sample entropy SampEn(m, r), r = r_frac * std(x), at a fixed `interval_min` spacing.
 
-    The previous version random-subsampled to a fixed COUNT, which made the effective
-    spacing scale with record length: for one and the same process a 60-day trace
-    read a far higher SampEn than a 14-day one (the sim's SampEn rose monotonically
-    0.34 -> 1.11 as the run grew from 10 to 70 days). Striding on the grid to a fixed
-    interval removes that confound; SampEn is then N-stable, so a generous `max_pts`
-    cap only bounds cost. Stride BEFORE dropping gap NaNs so the true interval is
-    preserved across dropouts.
-
-    Template matches are accumulated WITHIN contiguous (gap-free) segments only.
-    Simply dropping NaNs would concatenate the samples on either side of every
-    dropout, so a template window could straddle a bridged gap — joining points
-    hours-to-days apart as if `interval_min` apart. Those false adjacencies inject
-    near-random jumps that inflate SampEn for the gappy real cohorts while leaving
-    the gapless simulator untouched, spuriously collapsing the real-vs-sim
-    complexity gap. Splitting at NaNs removes that artefact; a common `r` from the
-    pooled valid samples keeps every segment on one scale."""
+    Strides to a fixed interval, not count, so SampEn is independent of record length; strides
+    before dropping NaNs. Templates match only within gap-free segments: joining samples across a
+    bridged gap inflates SampEn for gappy real cohorts only. One pooled `r` serves all segments."""
     x = np.asarray(x, dtype=float)
     stride = max(1, int(round(interval_min / step_min)))
     x = x[::stride]
-    # Cap to the first max_pts VALID samples (preserving gap structure) so both
-    # gapless (sim) and gappy (real) records use the same point budget and cost
-    # — a gapless record must not silently run the full uncapped series.
+    # Cap at the first max_pts VALID samples so gapless and gappy records share one point budget.
     valid_mask = ~np.isnan(x)
     if int(valid_mask.sum()) > max_pts:
         cum = np.cumsum(valid_mask)
@@ -178,7 +133,6 @@ def sample_entropy(x, m=2, r_frac=0.2, step_min=5, interval_min=15, max_pts=4000
     if r == 0:
         return float("nan")
 
-    # Contiguous non-NaN runs of the (capped) strided series.
     segments = []
     cur = []
     for v in x:
@@ -194,8 +148,7 @@ def sample_entropy(x, m=2, r_frac=0.2, step_min=5, interval_min=15, max_pts=4000
         return float("nan")
 
     def phi(mm):
-        # max-norm template matching within each segment, exclude self-match;
-        # a window is never allowed to cross a former gap.
+        # Max-norm matching within each segment, self-match excluded; windows never cross a gap.
         cnt = 0
         for seg in segments:
             if len(seg) < mm + 1:
@@ -304,15 +257,11 @@ def episode_durations(bg, threshold, below=True, step_min=5, min_minutes=15):
 
 def episode_recovery_time(bg, low_thresh=70, normal_thresh=80, step_min=5,
                           min_minutes=15):
-    """For each hypo episode, time from first sample <70 to first subsequent
-    sample ≥80. Bridges NaN gaps as in-range.
+    """Time from the first sample <70 to the first later sample >=80, per hypo episode.
 
-    To keep the recovery-time population consistent with `episode_durations`
-    (which drops <15-min crossings), a dip must stay below `low_thresh` for at
-    least `min_minutes` before it is treated as an episode worth timing. An
-    episode that never re-crosses `normal_thresh` before the record ends is
-    excluded rather than recorded as an (uncapped) end-of-record 'recovery',
-    which would conflate 'never recovered' with 'slow recovery'."""
+    NaN gaps count as in-range. A dip must stay below `low_thresh` for `min_minutes`, as in
+    `episode_durations`. An episode that never re-crosses `normal_thresh` is excluded, so
+    "never recovered" is not read as "slow recovery"."""
     bg = bg.copy()
     bg[np.isnan(bg)] = 120.0
     out = []
@@ -321,7 +270,6 @@ def episode_recovery_time(bg, low_thresh=70, normal_thresh=80, step_min=5,
     i = 0
     while i < n:
         if bg[i] < low_thresh:
-            # measure how long BG stays below low_thresh from here
             k = i
             while k < n and bg[k] < low_thresh:
                 k += 1
@@ -347,9 +295,6 @@ def jensen_shannon(p, q):
     return float(0.5 * (np.sum(p * np.log(p / m)) + np.sum(q * np.log(q / m))))
 
 
-# ============================================================================
-# Dataset assembly
-# ============================================================================
 def assemble_cohort(name, items, regularize_fn, step_min):
     """Per-record dict + pooled arrays."""
     per = []
@@ -388,10 +333,7 @@ def assemble_cohort(name, items, regularize_fn, step_min):
         rec["conga_1h"] = conga(bg, 1, step_min)
         rec["conga_4h"] = conga(bg, 4, step_min)
         rec["modd"] = modd(t, bg, step_min)
-        # Observed (non-NaN) coverage, NOT calendar span: NaN-bridged gap cells
-        # carry no episodes (the numerator only accrues in real time), so
-        # counting them as exposure deflates every per-day rate for the gappy
-        # real cohorts (~8% Ohio, ~1.5% AZT1D) while the gapless sim stays exact.
+        # Non-NaN coverage, not calendar span: bridged gaps deflate rates (~8% Ohio, ~1.5% AZT1D).
         days = (int(np.sum(~np.isnan(bg))) * step_min) / (60 * 24)
         h = episode_durations(bg, 70, True, step_min)
         H = episode_durations(bg, 180, False, step_min)
@@ -421,7 +363,6 @@ def assemble_cohort(name, items, regularize_fn, step_min):
         diff = np.diff(bg)
         diff = diff[~np.isnan(diff)]
         delta_pooled.append(diff)
-        # diurnal mean + std
         by_hour = defaultdict(list)
         for ts, v in zip(t, bg):
             if not np.isnan(v):
@@ -442,7 +383,6 @@ def assemble_cohort(name, items, regularize_fn, step_min):
         severe_hypo_durs.extend(sh)
         sev_hyper_durs.extend(SH)
         recov_times.extend(episode_recovery_time(bg, step_min=step_min))
-    # Weekday × hour 7×24 matrices (mean and median across pooled samples per cell)
     wd_grid = np.full((7, 24), np.nan)
     wd_grid_median = np.full((7, 24), np.nan)
     for (wd, h), arr in weekday_hour.items():
@@ -488,12 +428,7 @@ def assemble_sim(n_seeds=30, days=70, warmup_h=int(SIMULATOR_WARMUP_HOURS)):
         s.generate_hours(warmup_h)
         d = s.generate_hours(days * 24)
         bg = np.asarray(d["bg_observed"], dtype=float)
-        # Advance the calendar origin by the warm-up so the harness weekday
-        # matches the simulator's internal day-of-week. The sim starts on a
-        # Monday (SIMULATION_START_DAY_OF_WEEK=0) and 2024-01-01 is a Monday;
-        # the discarded warm-up advances the internal clock, so without this
-        # shift the whole weekday×hour grid is rotated one day relative to the
-        # real (true-calendar) cohorts.
+        # Shift the origin by the warm-up so weekdays match the sim's internal day-of-week.
         t0 = datetime(2024, 1, 1) + timedelta(hours=warmup_h)
         rows = [(t0 + timedelta(minutes=5 * i), float(bg[i])) for i in range(len(bg))]
         items.append((str(seed), rows))
@@ -508,17 +443,10 @@ def trivial_regularize_5min(rows):
     return times, vals
 
 
-# ============================================================================
-# AZT1D-only event panel (basal rates, bolus type breakdown, carbs)
-# ============================================================================
 def azt1d_event_summary(events_by_subject):
-    """Aggregate per-subject insulin / carb / device-mode statistics.
+    """Per-subject insulin / carb / device-mode statistics.
 
-    Returns a dict suitable for both the markdown table and the bar chart:
-        {
-            "per_subject": [...],
-            "pooled": {basal stats, bolus split, carb stats, device-mode %},
-        }
+    Returns {"per_subject": [...], "pooled": {basal stats, bolus split, carb stats, device-mode %}}.
     """
     import numpy as _np
     per = []
@@ -534,11 +462,7 @@ def azt1d_event_summary(events_by_subject):
     device_mode_minutes = defaultdict(int)
     total_minutes = 0
     total_days = 0.0
-    # Several AZT1D subjects have a small fraction of clearly bogus basal-rate
-    # entries (e.g. 1000+ U/hr — likely an OCR or unit-encoding artefact in the
-    # original PDF-to-CSV extraction described in the manuscript). Cap at a
-    # physiologically plausible upper bound before any aggregation; the
-    # discarded fraction is recorded below.
+    # Entries above the cap (1000+ U/hr, an extraction artefact) are discarded and counted below.
     BASAL_CAP_U_PER_HR = 10.0
     discarded_basal = 0
     total_basal = 0
@@ -555,29 +479,18 @@ def azt1d_event_summary(events_by_subject):
         discarded_basal += int((basal > BASAL_CAP_U_PER_HR).sum())
         basal = basal[(basal >= 0) & (basal <= BASAL_CAP_U_PER_HR)]
         all_basal.extend(basal.tolist())
-        # Bolus rows: any non-null BolusType. The pump exposes several
-        # categories — split user-driven boluses (Standard, Standard/Correction
-        # and the BLE variants) from AID-driven `Automatic Bolus/Correction`,
-        # because the simulator models MDI long-acting basal + per-meal user
-        # boluses with no AID counterpart, so mixing both would skew the
-        # bolus-events-per-day comparison by an order of magnitude.
+        # AID automatic boluses are split from user boluses: the sim has no AID counterpart.
         bdf = df.dropna(subset=["BolusType"])
         bt_str = bdf["BolusType"].astype(str)
         is_automatic = bt_str.str.contains("Automatic", case=False, regex=False)
-        # Drop pump-internal "0" placeholder rows and explicit AID auto-boluses
-        # from the user-bolus count, but still log their existence.
+        # "0" is an extraction artefact (Subject 8: ~7800 rows), not a bolus type.
         is_zero_row = bt_str.str.strip().isin(["0", "0.0"])
         user_mask = ~(is_automatic | is_zero_row)
-        # Skip the literal "0" placeholder (Subject 8 reports ~7800 rows with
-        # BolusType == "0", a known extraction artefact in the published
-        # CSV — meaningless category, not a real bolus).
         for bt, cnt in bt_str.value_counts().items():
             label = str(bt).strip()
             if label in ("0", "0.0", "nan", ""):
                 continue
             bolus_type_counts[label] += int(cnt)
-        # Restrict the per-day / per-meal / unit-share computations to
-        # user-initiated boluses for the simulator-comparable view.
         ubdf = bdf[user_mask]
         n_bolus_events += len(ubdf)
         tot = ubdf["TotalBolusInsulinDelivered"].fillna(0.0).to_numpy()
@@ -599,9 +512,7 @@ def azt1d_event_summary(events_by_subject):
         for mode, cnt in dm.value_counts().items():
             key = "sleep" if "sleep" in str(mode) else "other"
             device_mode_minutes[key] += int(cnt) * 5
-        # Per-subject summary — basal arr was already capped above; bolus
-        # counts here are the *user-initiated* subset (AID auto-boluses
-        # excluded so the per-day counts are comparable to the simulator).
+        # Bolus counts are the user-initiated subset (AID automatic boluses excluded).
         per.append({
             "sub": str(sub),
             "days": float(days),
@@ -617,10 +528,7 @@ def azt1d_event_summary(events_by_subject):
             "mean_carb_per_meal_g": float(_np.mean(carbs)) if len(carbs) else float("nan"),
             "correction_unit_share_pct": float(100 * corr.sum() / tot.sum())
                                           if tot.sum() > 0 else float("nan"),
-            # Total daily insulin: basal U/hr × 24h + total bolus units. We
-            # estimate basal contribution from the *mean* sampled rate × 24h
-            # (basal samples are uniform 5-min snapshots, so mean × 24 is a
-            # well-defined daily-equivalent).
+            # Basal U/day = mean sampled rate x 24 (uniform 5-min snapshots), plus bolus units.
             "total_insulin_U_per_day": float(
                 (_np.mean(basal) * 24 if len(basal) else 0.0) + tot.sum() / days)
                 if days else 0.0,
@@ -658,20 +566,11 @@ def azt1d_event_summary(events_by_subject):
 
 
 def sim_event_summary(raw_runs):
-    """Per-seed insulin / carb stats from already-generated sim runs.
+    """Per-seed insulin / carb stats from the `raw_runs` that `assemble_sim` returns.
 
-    Consumes the `raw_runs` second tuple element returned by `assemble_sim`
-    so the simulator is only invoked once per seed.
-
-    We deliberately report only **integrated daily totals** (carbs/day,
-    insulin/day) and **basal-rate distributions** — quantities that are
-    directly comparable to AZT1D. Per-meal carb size and per-bolus event
-    counts are NOT computed for the simulator because its
-    `bolus_insulin` / `total_carb` channels expose active-PK / active-
-    absorption levels rather than discrete injection events, and any
-    threshold-based clustering merges events whose curves overlap. The
-    AZT1D-side per-meal / per-event numbers stay AZT1D-only in the report.
-    """
+    Only integrated daily totals and basal-rate distributions, which compare with AZT1D. Per-meal
+    sizes and per-bolus counts are absent: `bolus_insulin` and `total_carb` carry active PK and
+    absorption levels, not injection events, and clustering merges overlapping curves."""
     import numpy as _np
     per = []
     all_basal = []
@@ -680,12 +579,7 @@ def sim_event_summary(raw_runs):
         carbs_arr = _np.asarray(d.get("total_carb_true", []), dtype=float)
         basal_arr = _np.asarray(d.get("basal_insulin", []), dtype=float)
         bolus_arr = _np.asarray(d.get("bolus_insulin", []), dtype=float)
-        # basal_insulin / bolus_insulin are per-step (5 min) PK-curve samples,
-        # i.e. units of insulin reaching circulation in this step. Their sum
-        # over a full DIA equals the original injection size, so integrating
-        # over the whole run gives total delivered units. To project the
-        # per-step amount into a U/hr "rate" comparable to AZT1D's hourly
-        # basal column, multiply by 12 (12 × 5min = 60min).
+        # Per-step PK samples (U per 5 min) x 12 = U/hr, comparable to AZT1D's basal column.
         basal_rate = basal_arr * 12.0
         n_steps = len(carbs_arr)
         d_days = n_steps * 5 / (60 * 24)
@@ -716,10 +610,9 @@ def sim_event_summary(raw_runs):
 
 
 def fig_azt1d_events(az_stats, sim_stats, path):
-    """4-panel panel comparing AZT1D and Sim insulin/carb behaviour."""
+    """4-panel figure comparing AZT1D and Sim insulin/carb behaviour."""
     fig, axes = plt.subplots(2, 2, figsize=(13, 8.2))
 
-    # (1) Basal-rate distribution (U/hr)
     ax = axes[0, 0]
     bins = np.linspace(0.0, 4.0, 41)
     az_basal = np.asarray(az_stats["basal_values"])
@@ -736,8 +629,6 @@ def fig_azt1d_events(az_stats, sim_stats, path):
     ax.legend()
     ax.grid(alpha=0.3)
 
-    # (2) Per-subject daily insulin / carb totals — integrated quantities,
-    # comparable across data sources.
     ax = axes[0, 1]
     az_pool = az_stats["pooled"]
     sim_pool = sim_stats["pooled"]
@@ -762,10 +653,7 @@ def fig_azt1d_events(az_stats, sim_stats, path):
     ax.legend()
     ax.grid(alpha=0.3, axis="y")
 
-    # (3) AZT1D-only — per-meal carb-size distribution. The simulator's
-    # `total_carb` channel cannot be cleanly split into discrete meal events
-    # (overlapping gamma absorption tails), so this is reported as an AZT1D
-    # reference distribution rather than a head-to-head comparison.
+    # AZT1D only: the sim's total_carb cannot be split into meals (overlapping absorption tails).
     ax = axes[1, 0]
     bins = np.linspace(0, 120, 31)
     az_carbs = np.asarray(az_stats.get("carb_values", []))
@@ -780,7 +668,6 @@ def fig_azt1d_events(az_stats, sim_stats, path):
     ax.legend()
     ax.grid(alpha=0.3)
 
-    # (4) AZT1D device-mode time share
     ax = axes[1, 1]
     dm_pct = az_pool.get("device_mode_pct", {})
     dm_norm = {"other": 0.0, "sleep": 0.0}
@@ -807,10 +694,6 @@ def fig_azt1d_events(az_stats, sim_stats, path):
     fig.savefig(path, dpi=130)
     plt.close(fig)
 
-
-# ============================================================================
-# Unexplained-excursion analysis (§6.3)
-# ============================================================================
 
 # A swing is explained by a logged meal before a rise or a logged bolus before a fall.
 
@@ -1198,9 +1081,6 @@ def fig_unexplained_gallery(real_cohorts, path):
     plt.close(fig)
 
 
-# ============================================================================
-# Distribution distance metrics
-# ============================================================================
 def distribution_distances(a, b, bins=None):
     a = a[~np.isnan(a)]
     b = b[~np.isnan(b)]
@@ -1210,11 +1090,7 @@ def distribution_distances(a, b, bins=None):
     ks_stat, ks_p = sps.ks_2samp(a, b)
     w = float(sps.wasserstein_distance(a, b))
     if bins is None:
-        # Cover the full plausible support, not just [40,400]. Ohio/AZT1D and
-        # the simulator are hard-clamped to [40,400], but Shanghai is
-        # uncensored (39.6-475.2); a [40,400] window silently drops ~1.3% of
-        # Shanghai's mass — precisely the extreme tail the clamped sim cannot
-        # reproduce — flattering every Shanghai JS pair. Wide bins count it.
+        # Wide bins: Shanghai is uncensored (39.6-475.2); [40,400] would drop ~1.3% of its mass.
         bins = np.arange(0, 601, 5)
     ha, _ = np.histogram(a, bins=bins, density=True)
     hb, _ = np.histogram(b, bins=bins, density=True)
@@ -1223,9 +1099,6 @@ def distribution_distances(a, b, bins=None):
             "wasserstein": w, "js_div": js}
 
 
-# ============================================================================
-# Aux summaries (per-record deltas, recovery times)
-# ============================================================================
 def recovery_summary(times):
     """Median / p75 / p90 / p99 / max / n for a recovery-time array (minutes)."""
     if not times:
@@ -1244,9 +1117,6 @@ def recovery_summary(times):
 
 
 
-# ============================================================================
-# Cohort summary (pop mean/std + IQR across per-record stats)
-# ============================================================================
 def cohort_summary(per):
     if not per:
         return {}
@@ -1275,9 +1145,6 @@ def cohort_summary(per):
     return out
 
 
-# ============================================================================
-# Figures
-# ============================================================================
 def fig_pdf_pooled(cohorts, path):
     bins = np.arange(30, 401, 5)
     fig, ax = plt.subplots(figsize=(11, 5.5))
@@ -1610,11 +1477,9 @@ def fig_recovery(cohorts, path):
 
 
 def fig_diurnal_lines(cohorts, path):
-    """Clean line-overlay of hour-of-day mean BG across cohorts.
+    """Line overlay of hour-of-day mean BG across cohorts.
 
-    The envelope plot (`diurnal_envelope.png`) shows ±1σ bands that visually
-    overlap and obscure direct shape comparison. This figure plots only the
-    three mean curves so the diurnal shape is the focus.
+    `diurnal_envelope.png`'s ±1σ bands overlap and obscure shape; this plots only the means.
     """
     fig, ax = plt.subplots(figsize=(11, 5.5))
     ax.axhspan(70, 180, color="lightgreen", alpha=0.18, label="TIR (70-180)")
@@ -1635,11 +1500,9 @@ def fig_diurnal_lines(cohorts, path):
 
 
 def fig_class_balance(cohorts, path):
-    """Stacked bar of TBR2/TBR1/TIR/TAR1/TAR2 % per cohort.
+    """Stacked bar of TBR2/TBR1/TIR/TAR1/TAR2 % per cohort, from per-record means.
 
-    Per-record mean across each cohort. Companion to the
-    `clinical_ranges.png` README chart, but built from the same data as the
-    rest of the report and labelled with absolute percentages on each segment.
+    Segments are labelled with absolute percentages.
     """
     band_keys = ["TBR2_pct", "TBR1_pct", "TIR_pct", "TAR1_pct", "TAR2_pct"]
     band_labels = ["TBR2 <54", "TBR1 54-70", "TIR 70-180",
@@ -1678,9 +1541,6 @@ def fig_class_balance(cohorts, path):
     plt.close(fig)
 
 
-# ============================================================================
-# Markdown report writer
-# ============================================================================
 def _sci(p, sig=1):
     """Format a (small) p-value like '3.5 × 10⁻⁴⁶' or '< 10⁻³⁰⁰'."""
     if not np.isfinite(p) or p <= 0:
@@ -1710,11 +1570,10 @@ def _delta(a, b, fmt="+.1f"):
 
 
 def _acf_threshold_lag(acf_dict, threshold):
-    """Lag (in minutes) where ACF first drops below threshold (linear interp).
+    """Lag in minutes where ACF first drops below threshold, by linear interpolation.
 
-    `acf_dict` is the per-cohort `pooled_acf` (int-lag → mean ACF). Returns
-    +inf if the curve never crosses, or the smallest sampled lag if already
-    below at the first sample.
+    `acf_dict` is a cohort's `pooled_acf` (int lag -> mean ACF). Returns +inf if the curve never
+    crosses, or the smallest sampled lag if it starts below.
     """
     pairs = sorted((int(k), v) for k, v in acf_dict.items()
                    if v is not None and not (isinstance(v, float) and np.isnan(v)))
@@ -1733,11 +1592,7 @@ def _acf_threshold_lag(acf_dict, threshold):
 
 def _build_ml_section(cohorts, distances, pooled_moments, pooled_percentiles,
                      cohort_summaries):
-    """Compose the Section 0 markdown — ML-relevant simulator statistics.
-
-    Numbers come from the same per-cohort structures used elsewhere in the
-    report, so this section stays in sync on every re-run.
-    """
+    """Section 0 markdown: ML-relevant simulator statistics, from the per-cohort structures."""
     O, S, A, M = "Ohio", "Shanghai", "AZT1D", "Sim"
     pm = pooled_moments
     pp = pooled_percentiles
@@ -1871,10 +1726,8 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
                     az_event_stats, sim_event_stats, unexpl_stats, ext, path):
     """Template the full markdown report from computed stats.
 
-    Tables are filled programmatically from the same numbers that go into
-    stats.json. Prose is kept neutral and observational (raw deltas, no
-    "matches"/"diverges" verdicts) so re-runs after simulator changes do not
-    require hand-editing the report.
+    Tables come from the same numbers as stats.json. Prose is neutral and observational (raw
+    deltas, no "matches"/"diverges" verdicts), so re-runs need no hand-editing.
     """
     n = {x: cohorts[x] for x in ORDER}
     pm = pooled_moments
@@ -1883,10 +1736,8 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
     sm = cohort_summaries
     rec = recov_summaries
 
-    # Convenience handles
     O, S, A, M = "Ohio", "Shanghai", "AZT1D", "Sim"
 
-    # Per-record TIR IQR + mean-BG std across records (Section 8)
     def _per_records_field(cohort_name, key):
         return [r[key] for r in cohorts[cohort_name]["per"]
                 if key in r and not np.isnan(r[key])]
@@ -1898,8 +1749,7 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
     tir_hi = {x: float(np.max(_per_records_field(x, "TIR_pct"))) for x in ORDER}
     mean_bg_std = {x: float(np.std(_per_records_field(x, "mean"))) for x in ORDER}
 
-    # ACF lag rows that exist at 5-min cadence (Ohio, AZT1D, Sim) and at
-    # 15-min cadence (Shanghai). The 5-min row is absent for Shanghai.
+    # The 5-min ACF row is absent for Shanghai (15-min cadence).
     acf = {x: cohorts[x]["pooled_acf"] for x in ORDER}
 
     def _acf_cell(name, lag_min):
@@ -1908,7 +1758,6 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
             return "(n/a)"
         return f"{v:.3f}"
 
-    # Δ vs each real cohort
     def pct_row(pkey):
         po = pp[O][pkey]; ps = pp[S][pkey]; pa = pp[A][pkey]; psim = pp[M][pkey]
         return (f"| {pkey} | {po:.1f} | {ps:.1f} | {pa:.1f} | {psim:.1f} | "
@@ -1916,7 +1765,6 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
 
     pct_rows = "\n".join(pct_row(f"p{p}") for p in (1, 5, 10, 25, 50, 75, 90, 95, 99))
 
-    # Diurnal hourly means / medians
     dm = {x: cohorts[x]["diurnal_mean"] for x in ORDER}
     dmed = {x: cohorts[x]["diurnal_median"] for x in ORDER}
 
@@ -1926,7 +1774,6 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
     def hour_row_median(name):
         return " | ".join(f"{dmed[name][h]:.0f}" for h in range(24))
 
-    # Distances table — every pair we computed.
     dist_rows = []
     pair_labels = [
         ("Ohio_vs_Shanghai", "Ohio vs Shanghai"),
@@ -1946,7 +1793,6 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
         )
     dist_table = "\n".join(dist_rows)
 
-    # Recovery table
     def rec_row(name):
         r = rec[name]
         return (f"| {name:8} | {r['n']:>5,} | {r['median']:.0f} | "
@@ -1954,7 +1800,6 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
 
     rec_table = "\n".join(rec_row(x) for x in ORDER)
 
-    # §6.3 unexplained-excursion table
     ueO, ueA, ueM = unexpl_stats["Ohio"], unexpl_stats["AZT1D"], unexpl_stats["Sim"]
 
     def _uerow(label, key, fmt="{:.1f}"):
@@ -1978,19 +1823,16 @@ def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
 {_uerow("Δ-BG SD, full trace (mg/dL)", "dbg_sd_full", "{:.2f}")}
 {_uerow("Δ-BG SD, unexplained censored (mg/dL)", "dbg_sd_cens", "{:.2f}")}"""
 
-    # Synthesis tables — produce neutral side-by-side rows with Δ columns.
     def syn_row(label, sim_val, ohio_val, shang_val, az_val, fmt=".1f", unit=""):
         return (f"| {label} | {sim_val:{fmt}}{unit} | {ohio_val:{fmt}}{unit} | "
                 f"{shang_val:{fmt}}{unit} | {az_val:{fmt}}{unit} | "
                 f"{sim_val-ohio_val:+{fmt}} | {sim_val-shang_val:+{fmt}} | "
                 f"{sim_val-az_val:+{fmt}} |")
 
-    # ML-friendly section (volume, normalization, class balance, autocorr, ...)
     ext_section_md = _build_extended_section(ext, cohorts)
     ml_section_md = _build_ml_section(cohorts, distances, pooled_moments,
                                        pooled_percentiles, cohort_summaries)
 
-    # AZT1D event section
     az_pool = az_event_stats["pooled"]
     sim_pool = sim_event_stats["pooled"]
 
@@ -2240,11 +2082,7 @@ A rise counts as explained when a logged meal precedes it, a fall when a logged 
 
 {ext_section_md}
 """
-    # Column-alignment padding inside f-string bold markers (e.g. `**{x:>5.2f}**`)
-    # leaks spaces between the asterisks and the value, which GitHub's renderer
-    # then refuses to bold. Trim whitespace flush against the markers — but only
-    # *inside* a bold pair, so adjacent `**bold** *italic*` constructs aren't
-    # smashed together into `**bold***italic*`.
+    # Padding inside `**{x:>5.2f}**` stops GitHub bolding; trim it inside a bold pair only.
     md = re.sub(r"\*\*[ \t]*([^*\n]+?)[ \t]*\*\*", r"**\1**", md)
     with open(path, "w") as f:
         f.write(md)
@@ -2304,27 +2142,20 @@ def fig_band_transitions(ext, path):
     plt.close(fig)
 
 
-# ============================================================================
-# Extended statistics (Section 10) — see diff/extended_stats.py
-# ============================================================================
-# Curated metrics for the standardised strength/weakness gap score. Each entry
-# extracts a single scalar per cohort. "hib" = higher-is-*neither*; the score is
-# direction-agnostic (|z| measures distance into/out of the real spread).
 def _pooled_tir(cohorts, n, key):
     d = cohorts[n]["pooled_bg"]
     return time_in_ranges(d).get(key, float("nan"))
 
 
 def compute_extended(cohorts, pooled_moments, pooled_risk):
-    """All Section-12 extended statistics.
+    """All Section-10 extended statistics (diff/extended_stats.py).
 
-    Reuses the audited core primitives (mage/conga/autocorr_lags/
-    episode_durations) through extended_stats.cadence_fair, so the cadence-fair
-    block introduces no new metric math — only a common-grid decimation.
+    The cadence-fair block reuses the core primitives via extended_stats.cadence_fair; only the
+    common-grid decimation is new.
     """
     ext = {}
 
-    # --- 12.1 Cadence-fair variability (common 15-min grid) ---
+    # --- 10.1 Cadence-fair variability (common 15-min grid) ---
     cf = {}
     cf_keys = ["mage", "delta_std", "conga_1h", "acf_30m", "acf_60m",
                "acf_120m", "hypo_per_day", "hyper_per_day"]
@@ -2336,9 +2167,7 @@ def compute_extended(cohorts, pooled_moments, pooled_risk):
                  else float("nan") for k in cf_keys}
     ext["cadence_fair"] = cf
 
-    # --- 12.2 Extra two-sample distances ---
-    # CvM/AD statistics scale with n, so every pair is evaluated at one common
-    # arm size (the smallest pooled cohort, capped) to be cross-comparable.
+    # --- 10.2 Extra distances: CvM/AD scale with n, so every pair uses one arm size ---
     pairs = [("Sim", "Ohio"), ("Sim", "Shanghai"), ("Sim", "AZT1D"),
              ("Ohio", "Shanghai"), ("Ohio", "AZT1D"), ("Shanghai", "AZT1D")]
     common_n = int(min(min(int(np.sum(~np.isnan(cohorts[n]["pooled_bg"])))
@@ -2349,7 +2178,7 @@ def compute_extended(cohorts, pooled_moments, pooled_risk):
                                           common_n=common_n)
         for a, b in pairs}
 
-    # --- 12.3 Temporal structure + band transitions ---
+    # --- 10.3 Temporal structure + band transitions ---
     temporal = {}
     transitions = {}
     for n in ORDER:
@@ -2380,7 +2209,7 @@ def compute_extended(cohorts, pooled_moments, pooled_risk):
                                          transitions[n]["matrix"])
         for n in REAL_ORDER}
 
-    # --- 12.4 Cross-seed bootstrap CIs on headline pooled scalars ---
+    # --- 10.4 Cross-seed bootstrap CIs on headline pooled scalars ---
     boot_stats = {
         "mean": np.mean,
         "std": np.std,
@@ -2394,8 +2223,7 @@ def compute_extended(cohorts, pooled_moments, pooled_risk):
                    for name, fn in boot_stats.items()}
     ext["bootstrap"] = boot
 
-    # --- 12.5 Standardised strength/weakness gap score ---
-    # metric label -> {cohort: scalar}
+    # --- 10.5 Gap score; metric_vals maps metric label -> {cohort: scalar} ---
     metric_vals = {}
     for mk in ("mean", "std", "cv_pct", "skew", "excess_kurt"):
         metric_vals[mk] = {n: pooled_moments[n].get(mk, float("nan")) for n in ORDER}
@@ -2420,7 +2248,7 @@ def compute_extended(cohorts, pooled_moments, pooled_risk):
 
 
 def _build_extended_section(ext, cohorts):
-    """Section 12 markdown from the extended-stats dict. Observational only."""
+    """Section 10 markdown from the extended-stats dict. Observational only."""
     O, S, A, M = "Ohio", "Shanghai", "AZT1D", "Sim"
     cf = ext["cadence_fair"]
     tp = ext["temporal"]
@@ -2462,8 +2290,7 @@ def _build_extended_section(ext, cohorts):
             return f"{r(b['point'], f)} [{r(b['lo'], f)}, {r(b['hi'], f)}]"
         return f"| {label} | {cell(O)} | {cell(S)} | {cell(A)} | **{cell(M)}** |"
 
-    # gap-score table — ALL metrics (never silently drop a non-finite z, which
-    # would hide a degenerate-SD or never-e-folding outside-envelope weakness).
+    # Never drop a non-finite z: a degenerate SD or no e-fold hides an outside-envelope weakness.
     def _znum(v):
         z = v.get("z")
         return z if (z is not None and np.isfinite(z)) else None
@@ -2558,9 +2385,6 @@ def _build_extended_section(ext, cohorts):
 """
 
 
-# ============================================================================
-# Main
-# ============================================================================
 def write_sim_baseline(cfg) -> None:
     """diff/stats.json with the simulator alone, the baseline cache_simulator reads."""
     items, _ = assemble_sim(n_seeds=cfg.n_seeds, days=cfg.days, warmup_h=cfg.warmup_h)
@@ -2625,8 +2449,6 @@ def main():
 
     cohorts = {"Ohio": ohio, "Shanghai": shang, "AZT1D": azt1d, "Sim": sim}
 
-    # AZT1D event log: insulin / carb / device-mode columns that the other two
-    # real corpora do not expose at this granularity.
     print("Loading AZT1D event log…")
     az_events = load_azt1d_events()
     az_event_stats = azt1d_event_summary(az_events)
@@ -2655,7 +2477,6 @@ def main():
                  + sum(r[6] for r in u_az["records"]))
     sim_days = sum(r[6] for r in u_sim["records"])
 
-    # Distribution distances — all sim/real pairs + every real/real baseline.
     distances = {}
     bins = np.arange(0, 601, 5)  # full support so Shanghai's tail is not dropped
     pair_list = [("Sim", "Ohio"), ("Sim", "Shanghai"), ("Sim", "AZT1D"),
@@ -2665,7 +2486,6 @@ def main():
         distances[f"{a}_vs_{b}"] = distribution_distances(
             cohorts[a]["pooled_bg"], cohorts[b]["pooled_bg"], bins=bins)
 
-    # Pooled distribution moments + percentiles
     pooled_moments = {}
     pooled_percentiles = {}
     pooled_risk = {}
@@ -2678,15 +2498,11 @@ def main():
                           "J_index_pooled": j_index(d),
                           "M_value_pooled": m_value(d)}
 
-    # Per-record cohort summaries
     cohort_summaries = {n: cohort_summary(cohorts[n]["per"]) for n in ORDER}
 
-    # Extended statistics (§10): cadence-fair, extra distances, temporal
-    # structure, bootstrap CIs, gap score.
     print("Computing extended statistics…")
     ext = compute_extended(cohorts, pooled_moments, pooled_risk)
 
-    # Figures
     print("Generating figures…")
     fig_pdf_pooled(cohorts, os.path.join(FIGS, "pdf_pooled.png"))
     fig_cdf_pooled(cohorts, os.path.join(FIGS, "cdf_pooled.png"))
@@ -2717,10 +2533,8 @@ def main():
     fig_gap_score(ext, os.path.join(FIGS, "gap_score.png"))
     fig_band_transitions(ext, os.path.join(FIGS, "band_transitions.png"))
 
-    # Recovery-time summary per cohort
     recov_summaries = {n: recovery_summary(cohorts[n]["recov_times"]) for n in ORDER}
 
-    # Persist computed stats
     payload = {
         "datasets": {n: {
             "n_records": len(cohorts[n]["per"]),
@@ -2743,10 +2557,7 @@ def main():
             "recovery": recov_summaries[n],
         } for n in ORDER},
         "distances": distances,
-        # Strip the raw per-sample value arrays (used only for the histogram
-        # figures, already rendered above) before serialization — they are
-        # ~0.6M floats/seed and bloated stats.json to 64 MB, scaling linearly
-        # with the seed count.
+        # Raw per-sample arrays are dropped: ~0.6M floats/seed bloated stats.json to 64 MB.
         "azt1d_events": {k: v for k, v in az_event_stats.items()
                          if k not in ("basal_values", "carb_values")},
         "sim_events": {k: v for k, v in sim_event_stats.items()
@@ -2759,7 +2570,6 @@ def main():
         json.dump(payload, f, indent=2, default=float)
     print(f"Wrote {out}")
 
-    # Templated markdown report
     report_path = os.path.join(DIFF, "README.md")
     write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
                     pooled_risk, cohort_summaries, recov_summaries,

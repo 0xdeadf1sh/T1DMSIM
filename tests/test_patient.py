@@ -1,11 +1,4 @@
-"""
-Tests for patient generation.
-
-Verifies that:
-- Skills are within expected [SKILL_MIN, SKILL_MAX] range
-- Derived parameters are physiologically plausible
-- Basal dose is tied to HGO and ICR (not independently sampled)
-"""
+"""Tests for patient generation: skill range, physiological parameters, analogue assignment."""
 
 import numpy as np
 import pytest

@@ -22,8 +22,7 @@ from typing import Any
 
 import numpy as np
 
-# Run-from-repo-root convenience: make ``import simulator`` resolve regardless
-# of the caller's CWD.
+# Makes ``import simulator`` resolve regardless of the caller's CWD.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import blosc2
@@ -33,10 +32,6 @@ from simulator import (BG_CLAMP_MIN, BG_CLAMP_MAX, BOLUS_VARIANTS, DT_MINUTES,
                        EVENT_CHANNELS, MODALITY_CODES, SIMULATOR_WARMUP_HOURS,
                        STEPS_PER_DAY, T1DMSimulator)
 
-
-# ============================================================================
-# CHANNELS
-# ============================================================================
 
 CHANNEL_NAMES = (
     'bg_observed',
@@ -112,38 +107,26 @@ MODALITY_FILE = 'modality.npy'  # int8 per row, simulator.MODALITY_CODES
 TAIL_REPORT_OFFSETS_MIN = (30, 60, 120, 240, 480)
 
 
-# ============================================================================
-# CACHE / COMPRESSION PARAMETERS
-# ============================================================================
-
 CACHE_FORMAT_VERSION = 'blosc2-ndarray-v5'
 DEFAULT_ROWS_PER_CHUNK = 32
 DEFAULT_ZSTD_CLEVEL = 5
 # blosc2 chunks must fit a signed 32-bit byte count (the C-extension ceiling).
 _BLOSC2_MAX_CHUNK_BYTES = 2**31 - 1
-# Transcode a staging channel in row-blocks of about this many bytes so a
-# 266 GB/channel pool (100M patients) never has to fit a whole channel in RAM,
-# while each block still spans many chunks for blosc2 to compress in parallel.
+# Transcode block size: a 266 GB channel never fits in RAM, yet a block spans many chunks.
 _TRANSCODE_BLOCK_BYTES = 256 * 1024 * 1024
-
-# ============================================================================
-# GENERATION DEFAULTS
-# ============================================================================
 
 DEFAULT_WARMUP_HOURS = SIMULATOR_WARMUP_HOURS  # fixed lead-in, before the row's own offset
 DEFAULT_MAX_ATTEMPTS = 50    # soft cap: budget for meeting the hypo target per row
-# Extra draws devoted purely to finding a rail-VALID trajectory once the hypo
-# budget is spent, before giving up and raising. Validity is a hard requirement,
-# so this backstops the (essentially unreachable) case of a run of rail-hitters.
+# Extra draws for a rail-valid trajectory once the hypo budget is spent, before raising.
 _VALIDITY_HARD_EXTRA = 250
 DEFAULT_HYPO_MIN_FRAC = 0.05 # min fraction of time < 70 mg/dL for a hypo-designated row
+# Both rails derive from the clamp, so a clamp change cannot desynchronise them.
 DEFAULT_RAIL_HIGH = BG_CLAMP_MAX - 1.0  # the ceiling a context may not sit pinned against
 DEFAULT_RAIL_PIN_MIN = 60.0  # a context with this long a run at or above rail_high is discarded
 DEFAULT_TAIL_REJECT_BELOW = 10.0  # re-draw a row whose any-arm tail bg_observed dips below; 0 = off
-DEFAULT_RAIL_LOW = BG_CLAMP_MIN + 1.0   # [CF] was a hardcoded 41, which discarded every trajectory reaching a severe low — precisely the population this corpus now exists to teach. Both rails are DERIVED so a future clamp change cannot desynchronise them; the filter only ever meant to drop rows pinned flat against a clamp.
+DEFAULT_RAIL_LOW = BG_CLAMP_MIN + 1.0   # a context reading at or below this is discarded
 
-# Event-detection thresholds (mirrors the README's meal detector: upward
-# threshold-crossings with a refractory window).
+# Event-detection thresholds: upward threshold crossings with a refractory window.
 MEAL_CARB_THRESHOLD_G = 1.0       # a meal step appears > 1 g/step of carb
 BOLUS_EVENT_THRESHOLD_U = 0.02    # a bolus onset crosses this U/step
 EVENT_REFRACTORY_MIN = 30.0       # min gap between counted events
@@ -154,43 +137,33 @@ BG_LOW = 70.0
 BG_HIGH = 180.0
 BG_VERY_HIGH = 250.0
 
-# 1 mg/dL histogram over the CGM clamp span, accumulated during the transcode
-# pass to recover pooled percentiles/median without holding every reading in RAM.
-BG_HIST_EDGES = np.arange(BG_CLAMP_MIN, BG_CLAMP_MAX + 1.0, 1.0)  # derived, never a literal: a hardcoded 40 floor silently drops every sub-40 reading from the pooled percentiles while still counting it in n
+# 1 mg/dL histogram over the clamp span, derived: a literal 40 floor would drop sub-40 readings.
+BG_HIST_EDGES = np.arange(BG_CLAMP_MIN, BG_CLAMP_MAX + 1.0, 1.0)
 
-# Path (relative to this file) to the diff report's machine-readable baseline.
 DEFAULT_BASELINE_STATS = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), 'diff', 'stats.json'
 )
 
 
 def _kovatchev_numerators(bg: np.ndarray) -> tuple[float, float]:
-    """Sum of the Kovatchev (1997) LBGI/HBGI per-reading risk terms over ``bg``.
+    """Sums of the Kovatchev (1997) LBGI/HBGI per-reading risk terms over ``bg``.
 
-    Matches ``diff/build_report.kovatchev_risk``: f = 1.509*(ln(bg)^1.084 - 5.381),
-    left/hypo risk 10*min(f,0)^2, right/hyper risk 10*max(f,0)^2. Returns the
-    *sums* so the caller divides by the pooled reading count to get LBGI/HBGI.
+    Matches ``diff/build_report.kovatchev_risk``; the caller divides by the pooled reading count.
     """
-    # Clinical domain floor is 20 mg/dL (SPEC/invariants.md, and T1DMDROID's
-    # CLINICAL_BG_CLAMP_MIN). The old 1.0 guard was merely an ln() safety net and
-    # was unreachable while BG could not fall below 40; it is reachable now.
-    f = 1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
+    # Clinical domain floor is 20 mg/dL (SPEC/invariants.md, T1DMDROID CLINICAL_BG_CLAMP_MIN).
+    f =1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
     rl = 10.0 * np.minimum(f, 0.0) ** 2
     rh = 10.0 * np.maximum(f, 0.0) ** 2
     return float(rl.sum(dtype=np.float64)), float(rh.sum(dtype=np.float64))
 
 
-# ============================================================================
-# NORMALIZATION STATS (consumed by the T1DMAI model; self-contained -- no T1DMAI
-# import). Emits normalization_stats.json alongside meta.json.
-# ============================================================================
+# Normalization stats the T1DMAI model reads; self-contained, no T1DMAI import.
 
 # Model risk space, f(40) = -sqrt(10), f(400) = +sqrt(10), mirrors T1DMAI/utils; f(1) = -12.31.
 NORM_BG_RISK_SCALE = 2.2211457449985317
 NORM_BG_RISK_POWER = 1.084
 NORM_BG_RISK_OFFSET = 5.540076976170212
 
-# File name of the emitted 3-channel {mean, std} stats the T1DMAI model reads.
 NORM_STATS_FILE = 'normalization_stats.json'
 
 # Every signal channel T1DMAI normalizes; _norm_forward gives the space each is fit in.
@@ -420,21 +393,15 @@ def run_tails(sim: T1DMSimulator, dose: BoundaryDose,
     return out
 
 
-# ============================================================================
-# STEP-COUNT / SEED HELPERS
-# ============================================================================
-
 def _steps_for_hours(hours: float) -> int:
     """Number of 5-minute steps in ``hours`` (floored, matching the simulator)."""
     return int(hours * 60 / DT_MINUTES)
 
 
 def _row_seed(cache_idx: int, attempt: int, seed_salt: int) -> int:
-    """
-    Deterministic 63-bit simulator seed for ``(cache_idx, attempt)``.
+    """Deterministic 63-bit seed for ``(cache_idx, attempt)``; ``seed_salt`` picks the corpus.
 
-    Keyed on ``seed_salt`` so different salts draw independent corpora, and on
-    ``attempt`` so a rejected trajectory's re-roll is reproducible.
+    ``attempt`` makes a rejected trajectory's re-roll reproducible.
     """
     digest = hashlib.sha256(f'{seed_salt}:{cache_idx}:{attempt}'.encode()).hexdigest()
     return int(digest, 16) % (2**63 - 1)
@@ -459,13 +426,10 @@ def _longest_run(mask: np.ndarray) -> int:
 
 
 def _count_crossings(x: np.ndarray, thresh: float, refractory_steps: int) -> int:
-    """
-    Count upward threshold-crossings of ``x`` above ``thresh`` with a refractory.
+    """Count upward crossings of ``x`` above ``thresh``, merging those within ``refractory_steps``.
 
-    A crossing is a step where ``x`` rises from ``<= thresh`` to ``> thresh``;
-    crossings closer than ``refractory_steps`` to the previous counted one are
-    merged. A signal already above ``thresh`` at index 0 is not counted (no
-    upward crossing is observed), matching the README's meal detector.
+    A crossing is a rise from ``<= thresh`` to ``> thresh``; a signal already above ``thresh``
+    at index 0 is not counted, matching the README's meal detector.
     """
     above = x > thresh
     if above.size < 2:
@@ -482,10 +446,6 @@ def _count_crossings(x: np.ndarray, thresh: float, refractory_steps: int) -> int
             last = idx
     return count
 
-
-# ============================================================================
-# SINGLE-PATIENT SIMULATION + STATISTICS
-# ============================================================================
 
 def simulate_to_boundary(
     seed: int, cfg: RowConfig
@@ -651,8 +611,7 @@ def _resolve_row(cache_idx: int, cfg: RowConfig) -> tuple[dict[str, np.ndarray],
         if stats['frac_below_hypo'] >= cfg.hypo_min_frac:
             return _finish(channels, stats, cache_idx, n_sims, is_hypo, accepted=True)
 
-        # Valid but hypo target unmet: remember the hypo-richest valid attempt and
-        # keep spending the (soft) hypo budget; once it is exhausted, keep the best.
+        # Valid but hypo target unmet: keep the hypo-richest attempt; past the soft budget, use it.
         if stats['frac_below_hypo'] > best_hypo:
             best_hypo = stats['frac_below_hypo']
             best_valid = (channels, stats)
@@ -669,10 +628,6 @@ def _resolve_row(cache_idx: int, cfg: RowConfig) -> tuple[dict[str, np.ndarray],
         f'attempts; check --rail-low / --rail-high / --rail-pin-min / --tail-reject-below.'
     )
 
-
-# ============================================================================
-# WORKER MACHINERY
-# ============================================================================
 
 _WORKER: dict[str, Any] = {}
 
@@ -697,16 +652,10 @@ def _worker(cache_idx: int) -> dict[str, Any]:
     return stats
 
 
-# ============================================================================
-# STREAMING STATISTICS ACCUMULATOR
-# ============================================================================
-
 class StatAccumulator:
     """Folds per-patient statistics into running aggregates (O(1) memory)."""
 
-    # Folded in worker-completion order, so the float sums (sum_carb/…/sum_bg)
-    # may differ by trailing ULPs run-to-run; the cached channels and icr are
-    # bit-identical, and DATASET.md rounds these, so this is cosmetic only.
+    # Folded in completion order: float sums may differ by trailing ULPs; DATASET.md rounds them.
     _SUM_KEYS = (
         'sum_carb', 'sum_insulin', 'sum_basal', 'sum_bolus', 'sum_bg',
         'below54', 'below70', 'in_range', 'above180', 'above250',
@@ -758,10 +707,6 @@ class StatAccumulator:
             if stats['accepted']:
                 self.n_hypo_qualified += 1
 
-
-# ============================================================================
-# TRANSCODE: staging .npy -> compressed .b2nd
-# ============================================================================
 
 def _resolve_rows_per_chunk(rows_per_chunk: int, pool_size: int, n_timesteps: int) -> int:
     """Clamp ``rows_per_chunk`` so a chunk fits blosc2's 2^31-1 byte ceiling and <= pool_size."""
@@ -906,10 +851,6 @@ def _transcode_to_blosc2(
     return inventory, bg_dist, norm_acc
 
 
-# ============================================================================
-# REPORT ASSEMBLY + RENDERING
-# ============================================================================
-
 def _hist_percentile(hist: np.ndarray, edges: np.ndarray, q: float) -> float:
     """Linear-interpolated q-th percentile (0-100) from a histogram."""
     total = float(hist.sum())
@@ -946,10 +887,9 @@ def _pool_distribution(bg_dist: dict[str, Any]) -> dict[str, float]:
 
 
 def _load_baseline_stats(path: str) -> dict[str, Any] | None:
-    """
-    Load the unbiased-simulator baseline distribution from the diff report's
-    ``stats.json`` (``datasets.Sim``). Returns None if the file is missing or its
-    schema does not match, so the comparison section is simply omitted.
+    """The unbiased-simulator baseline from the diff report's ``stats.json`` (``datasets.Sim``).
+
+    None if the file is missing or its schema differs, so the comparison section is omitted.
     """
     try:
         with open(path) as f:
@@ -1010,16 +950,12 @@ def _finalize_report(
     return {
         'schema': 'dataset-report-v1',
         'params': params,
-        # Flat top-level keys the T1DMAI T1DMDataset loader (data.py
-        # _load_cache) hard-requires. They mirror values already nested under
-        # 'params'; kept flat here because that loader reads them off the root
-        # of meta.json. patient_uniform_sample_prob is hardcoded 0.0 because
-        # this generator never mixes uniform-skill patients.
+        # Flat root keys T1DMAI's T1DMDataset loader hard-requires; they mirror 'params'.
         'pool_size': params['pool_size'],
         'n_timesteps': params['n_timesteps'],
         'sim_hours': params['sim_hours'],
         'simulator_warmup_hours': params['warmup_hours'],
-        'patient_uniform_sample_prob': 0.0,
+        'patient_uniform_sample_prob': 0.0,  # this generator never mixes uniform-skill patients
         'dt_minutes': params['dt_minutes'],
         'channels': params['channels'],
         'cache_format': params['cache_format'],
@@ -1150,13 +1086,8 @@ def _fmt_years(years: float) -> str:
 
 
 def _render_comparison(report: dict[str, Any]) -> list[str]:
-    """
-    Render the 'Distribution vs the baseline simulator' section.
-
-    Compares the pooled distribution of this cache against the unbiased simulator
-    baseline loaded from the diff report (``datasets.Sim`` in stats.json). Empty
-    if no baseline was available.
-    """
+    """The 'Distribution vs the baseline simulator' section: this pool against ``datasets.Sim``
+    in the diff report's stats.json. Empty if no baseline was available."""
     dist = report.get('distribution') or {}
     base = report.get('baseline')
     gly = report['glycemia']
@@ -1320,10 +1251,6 @@ def _render_dataset_md(report: dict[str, Any]) -> str:
     lines.append('')
     return '\n'.join(lines)
 
-
-# ============================================================================
-# BUILD
-# ============================================================================
 
 def _remove_path(path: str) -> None:
     """Delete ``path`` whether it is a directory, a file or a link; absent is fine."""
@@ -1548,9 +1475,7 @@ def build_cache(
             with open(norm_stats_path, 'w') as f:
                 json.dump(_finalize_norm_stats(acc_part), f, indent=2)
             _fsync_file(norm_stats_path)
-        # meta.json is the last file written -- its presence marks a complete
-        # cache. fsync every file and the staging dir before the atomic rename so
-        # a power loss cannot surface a sentinel-present, data-truncated cache.
+        # meta.json is the last file written and marks a complete cache; fsync before the rename.
         meta_path = os.path.join(partial_dir, 'meta.json')
         with open(meta_path, 'w') as f:
             json.dump(report, f, indent=2)
@@ -1571,9 +1496,7 @@ def build_cache(
         raise
 
     if dataset_md:
-        # Relative to the cache, not the caller's cwd — matching --rerender-report,
-        # which already joins onto the cache dir. Building from the repo root
-        # otherwise drops the report into the repo and leaves the cache without one.
+        # Relative to the cache, not the caller's cwd, matching --rerender-report.
         md_path = (dataset_md if os.path.isabs(dataset_md)
                    else os.path.join(out_dir, dataset_md))
         with open(md_path, 'w') as f:
