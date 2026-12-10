@@ -100,7 +100,7 @@ BASAL_ONSET_RAMP_HOURS = 3.0
 BASAL_SITE_QUALITY_DAMPING = 0.30
 
 # Insulin action, not plasma insulin (SPEC/invariants.md §5); values at the 5 U reference dose.
-_RAPID ={"gamma_k": 3.0, "gamma_theta": 30.0, "dia_base_hours": 4.0}
+_RAPID = {"gamma_k": 3.0, "gamma_theta": 30.0, "dia_base_hours": 4.0}
 _ULTRA_RAPID = {"gamma_k": 2.55, "gamma_theta": 35.0, "dia_base_hours": 3.4}
 BOLUS_VARIANTS = {
     "aspart": _RAPID,
@@ -1562,7 +1562,7 @@ class T1DMSimulator:
             is_val *= (1.0 + penalty)
 
         # Fast noise via AR(1), ~22 min correlation half-life, so IS swings are smooth.
-        self._ar_is =(NOISE_AR1_RHO_METABOLIC * self._ar_is
+        self._ar_is = (NOISE_AR1_RHO_METABOLIC * self._ar_is
                        + NOISE_AR1_INNOV_METABOLIC * self.rng.normal(0, IS_FAST_NOISE_SIGMA))
         is_val *= (1.0 + self._ar_is)
 
@@ -1571,7 +1571,7 @@ class T1DMSimulator:
     def _compute_cgm_observation(self, sensed_bg: float) -> float:
         """The CGM reading: Padova's interstitial glucose times AR(1) proportional noise."""
         # AR(1) sensor noise: real CGMs drift smoothly over 30-60 min, not in white-noise spikes.
-        self._ar_cgm =(NOISE_AR1_RHO_SENSOR * self._ar_cgm
+        self._ar_cgm = (NOISE_AR1_RHO_SENSOR * self._ar_cgm
                         + NOISE_AR1_INNOV_SENSOR * self.rng.normal(0, CGM_NOISE_FRACTION))
         observed = sensed_bg * (1.0 + self._ar_cgm)
         return np.clip(observed, BG_CLAMP_MIN, BG_CLAMP_MAX)
@@ -1809,7 +1809,7 @@ class T1DMSimulator:
         if p.modality != "mdi":
             self._pump_step(idx)
 
-        total_carb =float(self._carb_totals[idx]) if idx < len(self._carb_totals) else 0.0
+        total_carb = float(self._carb_totals[idx]) if idx < len(self._carb_totals) else 0.0
         logged_carb = (float(self._logged_carb_totals[idx])
                        if idx < len(self._logged_carb_totals) else 0.0)
         basal_step = float(self._basal_totals[idx]) if idx < len(self._basal_totals) else 0.0

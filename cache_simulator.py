@@ -151,7 +151,7 @@ def _kovatchev_numerators(bg: np.ndarray) -> tuple[float, float]:
     Matches ``diff/build_report.kovatchev_risk``; the caller divides by the pooled reading count.
     """
     # Clinical domain floor is 20 mg/dL (SPEC/invariants.md, T1DMDROID CLINICAL_BG_CLAMP_MIN).
-    f =1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
+    f = 1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
     rl = 10.0 * np.minimum(f, 0.0) ** 2
     rh = 10.0 * np.maximum(f, 0.0) ** 2
     return float(rl.sum(dtype=np.float64)), float(rh.sum(dtype=np.float64))
