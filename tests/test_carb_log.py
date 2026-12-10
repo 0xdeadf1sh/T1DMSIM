@@ -1,8 +1,4 @@
-"""
-Tests for the carbohydrate the simulated patient LOGS, as distinct from the truth.
-Every carb event is logged at its true onset step; its grams and GI are guesses.
-The logged curve is exported as `total_carb`; only `total_carb_true` drives BG.
-"""
+"""Tests for the carbohydrate the simulated patient LOGS, as distinct from the truth."""
 
 import os
 import sys

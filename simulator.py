@@ -1,8 +1,5 @@
-"""T1DM patient behaviour simulator.
-
-A patient profile is sampled from a 4-dimensional skill multinormal and every
-behavioural parameter derives from it; one seed reproduces the whole run. Output is
-carb and insulin curves plus a UVA/Padova (padova.py) BG trace on a 5-min grid."""
+"""T1DM patient behaviour simulator: one seed reproduces the run; output is carb and insulin
+curves plus a UVA/Padova (padova.py) BG trace on a 5-min grid."""
 
 import functools
 from dataclasses import dataclass, field
@@ -498,9 +495,7 @@ def basal_curve(total_amount: float, duration_minutes: float,
                 ke_per_hour: float = BASAL_KE_PER_HOUR,
                 dt: float = DT_MINUTES) -> np.ndarray:
     """Long-acting basal Bateman curve f(t)=exp(-ke*t)-exp(-ka*t), sampled at each step's start.
-    The first BASAL_ONSET_RAMP_HOURS ease in from zero and the last CURVE_TAIL_CLIP_FRACTION of
-    the window tapers to zero, both by smootherstep. sum(values) = total_amount.
-    """
+    Smootherstep onset and tail; sum(values) = total_amount."""
     n_steps = int(duration_minutes / dt)
     if n_steps <= 0:
         return np.array([0.0])
@@ -757,10 +752,7 @@ def generate_patient(rng: np.random.Generator) -> PatientProfile:
 
 
 class T1DMSimulator:
-    """Curves and a BG trace for a virtual T1DM patient; generate() advances DT_MINUTES.
-
-    Curve contributions are pre-accumulated into numpy arrays, O(1) per step; IOB is a prefix sum.
-    """
+    """Curves and a BG trace for a virtual T1DM patient; generate() advances DT_MINUTES."""
 
     def __init__(self, seed: int = 42, initial_bg: Optional[float] = None):
         self.rng = np.random.default_rng(seed)
@@ -871,11 +863,7 @@ class T1DMSimulator:
 
     def _step_padova(self, idx: int, ir: float, egp_extra_g_per_hr: float, egp_factor: float,
                      basal_factor: float) -> None:
-        """Advance Padova one step with today's physiology mapped onto its parameters.
-
-        Resistance ``ir`` divides insulin action on uptake (Vmx) and production (kp3); the
-        dawn, night and meal-rebound terms add to kp1; alcohol scales production.
-        """
+        """Advance Padova one step with today's physiology mapped onto its parameters."""
         self._ensure_totals_length(idx + 1)
         eng, base = self._padova, self._padova_base
         grams = float(self._cho[idx])
@@ -919,10 +907,7 @@ class T1DMSimulator:
     def _add_to_totals(self, curve: np.ndarray, start_idx: int, curve_type: str,
                        gi: float | None = None) -> None:
         """Scatter-add a curve into its accumulation array and its amount into the Padova inputs.
-
-        Carbs are eaten and a bolus or pump basal is delivered at ``start_idx``; an MDI basal
-        curve enters plasma insulin step by step (padova.py has no long-acting depot).
-        """
+        MDI basal enters plasma insulin step by step: padova.py has no long-acting depot."""
         n = len(curve)
         end = start_idx + n
         pad = max(start_idx, self._padova_idx)  # a step Padova has already integrated takes nothing
@@ -951,10 +936,8 @@ class T1DMSimulator:
                      event: dict | None = None,
                      logged: np.ndarray | None = None, gi: float | None = None) -> None:
         """Inject a curve: updates active_curves and the accumulation arrays.
-        ``event`` is the dose row for EventLog; ``logged`` the curve the patient logged
-        (guessed carbs, intended insulin), kept apart from ``values``, which alone drives BG.
-        ``gi`` is a carb's true glycaemic index.
-        """
+        ``event`` is the EventLog dose row; ``logged`` the patient's logged curve, kept apart from
+        ``values``, which alone drives BG. ``gi`` is a carb's true glycaemic index."""
         if event is not None:
             self._events.add(start_idx, curve_type, **event)
         self.state.active_curves.append(ActiveCurve(
@@ -983,11 +966,8 @@ class T1DMSimulator:
 
     def _logged_carb(self, grams: float, gi: float,
                      logged_grams: float | None = None, log_prob: float = 1.0) -> tuple:
-        """The curve and EventLog row the patient logs for a carb event.
-        Grams are ``logged_grams`` (a meal's own carb count) or a fresh guess, rounded the
-        patient's way; the GI is guessed around the truth. ``(None, None)`` when the guess
-        rounds to 0 g or the patient, with chance ``1 - log_prob``, writes nothing down.
-        """
+        """The curve and EventLog row the patient logs for a carb event; grams and GI are guesses.
+        ``(None, None)``: the guess rounds to 0 g, or nothing is logged (chance ``1-log_prob``)."""
         p = self.patient
         g = logged_grams if logged_grams is not None else grams * max(
             0.0, 1.0 + self._log_rng.normal(carb_count_bias(grams), p.carb_count_error_sigma))
@@ -1119,10 +1099,7 @@ class T1DMSimulator:
     def inject_bolus(self, intended_units: float, analogue: str, site_factor: float,
                      start_idx: int | None = None) -> None:
         """Inject a bolus delivering ``intended_units * site_factor`` from ``start_idx``.
-
-        The logged curve and the event carry the INTENDED dose; the delivered curve
-        alone drives BG. PK shape is ``bolus_pk_for_dose`` on the intended dose, as a
-        meal bolus. Draws no randomness: the caller owns the site factor."""
+        Log and event carry the INTENDED dose; only the delivered curve drives BG; no randomness."""
         if intended_units <= 0.0 or site_factor <= 0.0:
             return
         av = BOLUS_VARIANTS[analogue]
@@ -1140,10 +1117,7 @@ class T1DMSimulator:
     def inject_carbs(self, grams: float, gi: float, logged_grams: float,
                      logged_gi: float, start_idx: int | None = None) -> None:
         """Inject ``grams`` at ``gi`` from ``start_idx``, logged as the patient's guess.
-
-        The true curve drives BG; the logged curve and the event carry the guess. A
-        zero ``logged_grams`` injects carbohydrate the patient wrote down nowhere.
-        Draws no randomness: the caller owns the guess."""
+        True curve drives BG; log and event carry the guess; zero ``logged_grams`` logs nothing."""
         if grams <= 0.0:
             return
         idx = self.state.current_idx if start_idx is None else int(start_idx)
@@ -1495,18 +1469,14 @@ class T1DMSimulator:
 
     def _site_quality(self, s4: float) -> float:
         """Per-dose injection site absorption multiplier centred on 1.0 (<1 scarred, >1 surge).
-
         Sigma is super-linear in (1.5 - s4): frequent corrections times high site variance
-        would overshoot into lows, so high-s4 patients converge to near-perfect absorption.
-        """
+        would overshoot into lows, so high-s4 patients converge to near-perfect absorption."""
         sigma = SITE_QUALITY_SIGMA_BASE * (1.5 - s4) ** 1.8
         return float(np.clip(self.rng.normal(1.0, sigma),
                              SITE_QUALITY_MIN, SITE_QUALITY_MAX))
 
     def _compute_insulin_resistance(self, time_idx: int, active_carb: float = 0.0) -> float:
-        """Insulin resistance factor at a time index: diurnal pattern, daily drift
-        (smoothed across midnight), illness factor, stress envelope, glucotoxic IR,
-        postprandial insulin resistance and per-step noise."""
+        """Insulin resistance factor at a time index: every IR modulator plus per-step noise."""
         s = self.state
 
         hour = (time_idx * DT_MINUTES / 60.0) % 24.0

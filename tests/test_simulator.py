@@ -39,10 +39,8 @@ class TestReproducibility:
         assert not np.array_equal(data1['bg'], data2['bg'])
 
     def test_reseed_matches_fresh_instance(self):
-        """reseed() produces the same output as a fresh instance, over the full output dict.
-
-        bg alone misses a leaked prior-patient state: IS drift diverges ~1.8% with near-equal BG.
-        """
+        """reseed() matches a fresh instance over the full output dict.
+        bg alone misses leaked prior-patient state: IS drift diverges ~1.8% with near-equal BG."""
         seed = 17
         sim_fresh = T1DMSimulator(seed=seed)
         data_fresh = sim_fresh.generate_hours(48)
@@ -213,11 +211,7 @@ class TestBolusPKForDose:
 
 
 class TestRuleOfFifteenRecheck:
-    """Carbs-on-board gating of repeat rescues, the recheck half of rule-of-15.
-
-    The refractory timer supplies the wait; this supplies "re-dose only if still low".
-    Without it a deep low cascades into a dose every 10 minutes.
-    """
+    """Carbs-on-board gating of repeat rescues: re-dose only if still low, not every 10 min."""
 
     def _low_patient(self, competence):
         sim = T1DMSimulator(seed=0)
@@ -277,9 +271,7 @@ class TestRuleOfFifteenRecheck:
 
 
 class TestHypoFollowupSnack:
-    """The skill-gated slow-tail follow-up snack is the other half of the
-    sawtooth fix. CLAUDE.md flags removing it as re-opening dangerous hypos.
-    """
+    """Skill-gated slow-tail follow-up snack; forced on here, the fitted fraction may be 0."""
 
     @pytest.fixture(autouse=True)
     def _followup_on(self, monkeypatch):
@@ -329,10 +321,7 @@ class TestHypoFollowupSnack:
             f"low-skill patient got followup unexpectedly: {labels}")
 
     def test_followup_lifts_post_correction_bg_trace(self):
-        """The followup snack must measurably raise BG over the post-correction
-        window vs an otherwise-identical patient who skips the followup. This
-        is the structural test for CLAUDE.md's warning that removing the tail
-        re-opens 6+ hour dangerous hypos."""
+        """The follow-up snack raises post-correction BG vs an identical patient who skips it."""
         import simulator as _sim
 
         def run(seed: int, with_followup: bool) -> np.ndarray:
@@ -455,9 +444,8 @@ class TestBolusPKForDoseIntegration:
     the simulator's bolus dispatch *actually routes through it*."""
 
     def test_meal_boluses_use_bolus_pk_for_dose(self, monkeypatch):
-        """At least a few meal/correction boluses fire through the helper
-        within a 48h run, and the helper's duration response monotonically
-        scales with dose (smallest observed dose ≤ largest observed duration)."""
+        """Boluses route through bolus_pk_for_dose in a 48 h run (at least 3 calls).
+        With a >2x dose spread, the largest dose's duration is not shorter than the smallest's."""
         import simulator as sim_module
         real_helper = sim_module.bolus_pk_for_dose
         calls = []
@@ -488,11 +476,7 @@ class TestBolusPKForDoseIntegration:
 
 
 class TestBasalInjectionCadence:
-    """Basal injection cadence equals patient.basal_dose_interval_hours.
-
-    Glargine and degludec are dosed once daily whatever their PK duration (73h, 101h, 133h);
-    each dose delivers the full 24h basal_dose.
-    """
+    """Basal cadence equals basal_dose_interval_hours: once daily whatever the PK duration."""
 
     def test_basal_cadence_matches_patient_duration(self):
         seeds = [s for s in range(40) if T1DMSimulator(seed=s).patient.modality == "mdi"][:4]
@@ -527,10 +511,7 @@ class TestBasalInjectionCadence:
 
 
 class TestInjectCurveUpdatesTotals:
-    """CLAUDE.md: use inject_curve(), not state.active_curves.append, outside generate().
-
-    A raw append leaves the pre-accumulated _carb/_basal/_bolus totals stale, so per-step
-    reads silently drop the contribution. This test pins that contract."""
+    """A raw active_curves.append leaves the totals stale; inject_curve() updates them."""
 
     def test_inject_curve_changes_bg_response(self):
         """An injected carb curve visibly raises BG; the same curve appended raw does not."""

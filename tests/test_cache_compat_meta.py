@@ -1,8 +1,4 @@
-"""Compatibility test for the flat top-level meta.json keys the T1DMAI loader reads.
-
-T1DMAI's T1DMDataset._load_cache validates a set of FLAT top-level keys, which
-_finalize_report mirrors out of report['params']. The geometry keys are what a
-consumer gates on in place of a simulated-hours scalar."""
+"""Compatibility test for the flat top-level meta.json keys the T1DMAI loader reads."""
 
 import json
 import os

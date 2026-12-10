@@ -1,8 +1,5 @@
 """Compare simulator output with the OhioT1DM CGM dataset: pooled per-metric table, top gaps.
-
-Run from the repo root: venv/bin/python scripts/compare_to_ohio.py
-Reads ./datasets/ohiot1dm/*.xml (gitignored, non-redistributable).
-"""
+Reads ./datasets/ohiot1dm/*.xml (gitignored, non-redistributable); run from the repo root."""
 import os
 import sys
 import xml.etree.ElementTree as ET

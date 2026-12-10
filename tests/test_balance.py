@@ -1,7 +1,4 @@
-"""
-Balance under ideal dosing: the Padova steady basal holds BG at Gb, and a bolus at the
-derived ICR returns a meal to Gb at five hours. Each test also checks a mis-dose shows.
-"""
+"""Under ideal dosing the steady basal holds BG at Gb and the derived ICR returns a meal to Gb."""
 
 import os
 import sys

@@ -1,8 +1,4 @@
-"""Tests for the DATASET.md distribution comparison and hypo-oversampling shift.
-
-DATASET.md carries a "Distribution vs the baseline simulator" section built from the
-pooled bg_observed and the diff/stats.json baseline. These tests pin the streaming stats,
-the baseline's loading and rendering, and the hypo shift oversampling takes."""
+"""Tests for the DATASET.md distribution comparison and hypo-oversampling shift."""
 
 import os
 import sys

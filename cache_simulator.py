@@ -1,8 +1,5 @@
 """Pre-generate a pool of post-warmup simulator trajectories to disk.
-
-One .b2nd per context and tail channel, plus icr.npy, skills.npy, modality.npy, the stats, a
-meta.json sentinel and a DATASET.md render. Row geometry is SPEC/cache.md: a row whose
-CONTEXT touches a BG rail is re-seeded, --hypo-oversample biases a fixed fraction."""
+Row geometry, arrays and meta keys are SPEC/cache.md."""
 
 from __future__ import annotations
 
@@ -147,9 +144,7 @@ DEFAULT_BASELINE_STATS = os.path.join(
 
 def _kovatchev_numerators(bg: np.ndarray) -> tuple[float, float]:
     """Sums of the Kovatchev (1997) LBGI/HBGI per-reading risk terms over ``bg``.
-
-    Matches ``diff/build_report.kovatchev_risk``; the caller divides by the pooled reading count.
-    """
+    Matches ``diff/build_report.kovatchev_risk``; the caller divides by the pooled reading count."""
     # Clinical domain floor is 20 mg/dL (SPEC/invariants.md, T1DMDROID CLINICAL_BG_CLAMP_MIN).
     f = 1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
     rl = 10.0 * np.minimum(f, 0.0) ** 2
@@ -181,20 +176,14 @@ NORM_EVENT_Z_MAX = 12.0
 
 def _norm_bg_risk(bg: np.ndarray) -> np.ndarray:
     """Kovatchev risk transform of raw mg/dL ``bg``, as ``T1DMAI/utils.kovatchev_f_np``.
-
-    Clips to ``[BG_CLAMP_MIN, BG_CLAMP_MAX]``; ``f(40) = -sqrt(10)``, ``f(400) = +sqrt(10)``,
-    so the output range is ``[f(1), f(400)] = [-12.31, +3.16]``. Returns float64.
-    """
+    Clips to ``[BG_CLAMP_MIN, BG_CLAMP_MAX]``; output in ``[-12.31, +3.16]``, float64."""
     g = np.clip(np.asarray(bg, dtype=np.float64), BG_CLAMP_MIN, BG_CLAMP_MAX)
     return NORM_BG_RISK_SCALE * (np.log(g) ** NORM_BG_RISK_POWER - NORM_BG_RISK_OFFSET)
 
 
 def _norm_forward(cache_name: str, block: np.ndarray) -> np.ndarray:
-    """Forward transform for the normalization-stats fit of ``cache_name``.
-
-    ``bg_observed`` -> Kovatchev risk space; every other channel ->
-    ``log1p(max(x, 0))``, mirroring ``T1DMAI/normalization.SPARSE_LOG1P_CHANNELS``.
-    Returns the flattened float64 transformed values."""
+    """Forward transform for the normalization-stats fit of ``cache_name``, as a flat float64 array.
+    ``bg_observed`` -> Kovatchev risk; others -> ``log1p(max(x, 0))``, as T1DMAI/normalization."""
     v = np.asarray(block, dtype=np.float64).reshape(-1)
     if cache_name.removeprefix('tail_') == 'bg_observed':
         return _norm_bg_risk(v)
@@ -220,10 +209,7 @@ def _finalize_norm_stats(
     norm_acc: dict[str, dict[str, float]],
 ) -> dict[str, dict[str, float]]:
     """Reduce the power-sum accumulators to the T1DMAI ``{name: {mean, std}}`` contract.
-
-    ``std`` is the SAMPLE std ``sqrt(M2 / (n - 1))``, as ``T1DMAI/normalization._finalize_stats``.
-    A point-dose channel's std is floored so its largest value sits at NORM_EVENT_Z_MAX.
-    """
+    Sample std (n - 1); a point-dose channel's is floored to put its max at NORM_EVENT_Z_MAX."""
     stats: dict[str, dict[str, float]] = {}
     for name, a in norm_acc.items():
         n = a['n']
@@ -317,10 +303,7 @@ class BoundaryDose:
 
 def _log_uniform(rng: np.random.Generator, lo: float, hi: float) -> float:
     """Log-uniform draw on ``[lo, hi]``, one uniform deep.
-
-    A degenerate range returns ``lo`` and still spends its draw, so pinning a range
-    leaves every later draw of the frozen order where production puts it.
-    """
+    A degenerate range returns ``lo`` and still spends its draw, keeping the frozen draw order."""
     u = float(rng.uniform(0.0, 1.0))
     if hi <= lo:
         return float(lo)
@@ -347,11 +330,7 @@ def redraw_dose(seed: int, k: int, draws: RowDraws) -> RowDraws:
 
 
 def boundary_dose(sim: T1DMSimulator, draws: RowDraws) -> BoundaryDose:
-    """Draw the site-quality factor and the carb guess once, on a throwaway copy.
-
-    The copy absorbs the draws, so ``sim``'s own streams stay where the context left
-    them and arm 0 continues it untouched. The patient's own analogue; a pump's own site.
-    """
+    """Draw the site-quality factor and the carb guess once, on a throwaway copy of ``sim``."""
     scratch = copy.deepcopy(sim)
     site_factor = float(scratch._site_quality(scratch.patient.lifestyle_consistency))
     if sim.patient.modality != "mdi":
@@ -371,10 +350,7 @@ def boundary_dose(sim: T1DMSimulator, draws: RowDraws) -> BoundaryDose:
 def run_tails(sim: T1DMSimulator, dose: BoundaryDose,
               cfg: RowConfig) -> dict[str, np.ndarray]:
     """The four behaviour-off arms of ``cfg.tail_steps`` from ``sim``'s boundary.
-
-    Each arm is a deep copy with behaviour off and its own dose injected at tail
-    step 0. Returns one ``(N_TAIL_ARMS, tail_steps)`` array per tail channel.
-    """
+    Returns one ``(N_TAIL_ARMS, tail_steps)`` array per tail channel."""
     names = tail_channel_names(cfg.events)
     out = {n: np.empty((N_TAIL_ARMS, cfg.tail_steps), CHANNEL_DTYPES[n]) for n in names}
     for arm, arm_name in enumerate(TAIL_ARMS):
@@ -399,10 +375,7 @@ def _steps_for_hours(hours: float) -> int:
 
 
 def _row_seed(cache_idx: int, attempt: int, seed_salt: int) -> int:
-    """Deterministic 63-bit seed for ``(cache_idx, attempt)``; ``seed_salt`` picks the corpus.
-
-    ``attempt`` makes a rejected trajectory's re-roll reproducible.
-    """
+    """Deterministic 63-bit seed for ``(cache_idx, attempt)``; ``seed_salt`` picks the corpus."""
     digest = hashlib.sha256(f'{seed_salt}:{cache_idx}:{attempt}'.encode()).hexdigest()
     return int(digest, 16) % (2**63 - 1)
 
@@ -427,10 +400,7 @@ def _longest_run(mask: np.ndarray) -> int:
 
 def _count_crossings(x: np.ndarray, thresh: float, refractory_steps: int) -> int:
     """Count upward crossings of ``x`` above ``thresh``, merging those within ``refractory_steps``.
-
-    A crossing is a rise from ``<= thresh`` to ``> thresh``; a signal already above ``thresh``
-    at index 0 is not counted, matching the README's meal detector.
-    """
+    A signal above ``thresh`` at index 0 is not counted, matching the README's meal detector."""
     above = x > thresh
     if above.size < 2:
         return int(above.any())
@@ -451,9 +421,7 @@ def simulate_to_boundary(
     seed: int, cfg: RowConfig
 ) -> tuple[T1DMSimulator, dict[str, np.ndarray], dict[str, Any], RowDraws]:
     """Run one patient to the boundary: the simulator, its context, stats, draws.
-
-    ``cfg.warmup_steps`` plus the row's own offset advance unstored, then
-    ``cfg.context_steps`` are stored. Every statistic reads the CONTEXT alone."""
+    Warmup and the row's offset advance unstored; every statistic reads the CONTEXT alone."""
     draws = row_draws(seed, cfg)
     sim = _new_simulator(int(seed), cfg.modality)
     gen = sim.generate
@@ -524,9 +492,7 @@ def tail_report_indices(tail_steps: int) -> tuple[int, ...]:
 
 def simulate_row(seed: int,
                  cfg: RowConfig) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Build one cached row: context channels, ``tail_`` arms, boundary doses, stats.
-
-    The single row builder SPEC/cache.md names; keys match ``array_specs``."""
+    """Build one cached row: context channels, ``tail_`` arms, boundary doses, stats."""
     sim, channels, stats, draws = simulate_to_boundary(seed, cfg)
     for k in range(TAIL_DOSE_REDRAWS):
         if k:
@@ -584,11 +550,7 @@ def _finish(
 
 
 def _resolve_row(cache_idx: int, cfg: RowConfig) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Rejection-sample the row at ``cache_idx``; validity reads the context alone.
-
-    Never stored: a context pinned at the ceiling for ``rail_pin_min``, touching the low rail,
-    or whose re-drawn doses never clear ``tail_reject_below``. A hypo row prefers ``hypo_min_frac``
-    below ``hypo_threshold``; past ``max_attempts`` it keeps the hypo-richest valid one."""
+    """Rejection-sample the row at ``cache_idx``; validity reads the context alone."""
     is_hypo = _is_hypo_row(cache_idx, cfg.hypo_prob, cfg.seed_salt)
     hard_cap = cfg.max_attempts + _VALIDITY_HARD_EXTRA
     best_valid: tuple[dict[str, np.ndarray], dict[str, Any]] | None = None
@@ -752,10 +714,7 @@ def _transcode_to_blosc2(
     rows_per_chunk: int, clevel: int, nthreads: int, events: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any], dict[str, dict[str, float]]]:
     """Convert each staging ``.npy`` to a compressed ``.b2nd`` and delete the source.
-
-    Returns ``(inventory, bg_dist, norm_acc)``: per-array byte counts, the pooled
-    CONTEXT ``bg_observed`` aggregates, and the power sums of the forward-transformed
-    normalization channels over the context and all four tails."""
+    Returns ``(inventory, bg_dist, norm_acc)``: byte counts, context bg stats, norm power sums."""
     bg_hist = np.zeros(len(BG_HIST_EDGES) - 1, dtype=np.float64)
     bg_dist = {'sum': 0.0, 'sum_sq': 0.0, 'sum_cube': 0.0,
                'sum_rl': 0.0, 'sum_rh': 0.0, 'n': 0}
@@ -887,10 +846,7 @@ def _pool_distribution(bg_dist: dict[str, Any]) -> dict[str, float]:
 
 
 def _load_baseline_stats(path: str) -> dict[str, Any] | None:
-    """The unbiased-simulator baseline from the diff report's ``stats.json`` (``datasets.Sim``).
-
-    None if the file is missing or its schema differs, so the comparison section is omitted.
-    """
+    """The unbiased-simulator baseline (``datasets.Sim``) from the diff report's ``stats.json``."""
     try:
         with open(path) as f:
             sim = json.load(f)['datasets']['Sim']

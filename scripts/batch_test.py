@@ -1,7 +1,4 @@
-"""
-Batch test: generate data for many seeds and print summary statistics.
-Usage: python scripts/batch_test.py [--seeds N] [--hours H]
-"""
+"""Batch test: generate data for many seeds and print summary statistics."""
 
 import sys
 import os

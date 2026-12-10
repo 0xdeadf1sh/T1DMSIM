@@ -1,8 +1,5 @@
 """Phase-1 diagnostic for the dinner-peak / nocturnal-low / late-dawn / hypo-count chain.
-
-Per-hour means over 30 seeds x 70 days, hypo start hours, and the dawn curve split on overnight BG.
-Usage: python scripts/diagnose_diurnal.py [--seeds N] [--days D]
-"""
+Per-hour means over 30 seeds x 70 days, hypo start hours, and the dawn curve by overnight BG."""
 
 import sys
 import os

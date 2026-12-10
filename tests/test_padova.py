@@ -1,7 +1,4 @@
-"""
-padova.py on its own, and how the simulator feeds it: a state driven to zero recovers,
-and a dose aimed at a step Padova has already integrated reaches it one step later.
-"""
+"""padova.py alone and as the simulator feeds it: zero-state recovery, late-dose delivery."""
 
 import os
 import sys

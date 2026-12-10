@@ -1,8 +1,5 @@
-"""Tests for the normalization_stats.json the cache builder emits for T1DMAI.
-
-It holds the 3-channel {mean, std} the model consumes: bg_absolute in Kovatchev risk
-space, carb_intake / insulin_combined in log1p space, pooled over all rows x timesteps.
-These tests pin its schema and check the stats against a recompute from the .b2nd."""
+"""Tests for the cache builder's normalization_stats.json: 3-channel {mean, std}, bg_absolute in
+Kovatchev risk space, carb_intake / insulin_combined in log1p space."""
 
 import json
 import os

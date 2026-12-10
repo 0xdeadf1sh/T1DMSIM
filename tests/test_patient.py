@@ -31,11 +31,8 @@ class TestSkillRange:
                     f"seed={seed}: {attr}={val:.3f} outside [{SKILL_MIN}, {SKILL_MAX}]")
 
     def test_skills_span_reasonable_range(self):
-        """The patient population must cover a wide skill spread, not cluster
-        near the mean. Empirical distribution over 500 seeds:
-        mean=0.49, std=0.15, min=0.25 (clamp), max=0.86. Bounds set so a
-        degenerate generator that produced near-constant skills would fail
-        but the real distribution comfortably passes."""
+        """Skills span a wide range, not clustered near the mean (500 seeds: mean 0.49, std 0.15,
+        min 0.25 clamp, max 0.86); the bounds fail a near-constant generator."""
         skills = [make_patient(s).dietary_discipline for s in range(200)]
         assert min(skills) < 0.40, (
             f"No clearly low-skill patients generated (min={min(skills):.3f})")
@@ -88,9 +85,7 @@ class TestPhysiologicalParameters:
         assert np.all(np.abs(log_r.std(axis=0) / sigma - 1) < 0.4)
 
     def test_basal_duration_matches_assigned_analogue(self):
-        """Each patient is assigned one long-acting basal analogue; its PK
-        action duration must equal that analogue's action_hours, and the
-        injection cadence is once-daily (decoupled from the action duration)."""
+        """PK action duration equals the analogue's action_hours; cadence is once-daily."""
         for seed in range(200):
             p = make_patient(seed)
             assert p.basal_type in BASAL_VARIANTS, (

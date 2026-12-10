@@ -71,10 +71,7 @@ class TestBasalCurve:
         assert len(curve) == int(duration / DT_MINUTES)
 
     def test_bateman_shape(self):
-        """Basal curve is a Bateman PK: a smooth rise from ~0 to a single broad
-        interior peak near tmax (~5.3h), then a decline with the tail clipped
-        back toward zero.
-        """
+        """Smooth rise to one interior peak near tmax (~5.3h), then a tail clipped toward zero."""
         curve = basal_curve(total_amount=20.0, duration_minutes=1560.0)
         peak = int(np.argmax(curve))
         steps_per_hour = 60 // DT_MINUTES
@@ -87,11 +84,7 @@ class TestBasalCurve:
         assert np.all(np.diff(curve[peak:]) <= 1e-9), "should fall after the peak"
 
     def test_amount_semantics_not_rate(self):
-        """total_amount is an area, not a rate.
-
-        The sum is invariant to duration, so the per-step mean shrinks as duration grows.
-        A units/hour rate passed as an amount would make the longer curve's sum scale instead.
-        """
+        """total_amount is an area, not a rate: the sum is invariant to duration."""
         short = gamma_curve(40.0, k=2.0, theta=15.0, duration_minutes=120.0)
         long = gamma_curve(40.0, k=2.0, theta=15.0, duration_minutes=600.0)
         assert abs(short.sum() - 40.0) < 1e-6
@@ -148,9 +141,7 @@ class TestSpecCurveTable:
 
     def test_daily_basal_has_no_corner_at_injection(self):
         """Summed once-daily doses at steady state turn by under 0.5% of the mean per step.
-
-        Without the onset ease-in, glargine U100 turns by 4.9% at each injection.
-        """
+        Without the onset ease-in, glargine U100 turns by 4.9% at each injection."""
         from simulator import BASAL_VARIANTS
         steps_per_day = 24 * 60 // DT_MINUTES
         for name, v in BASAL_VARIANTS.items():

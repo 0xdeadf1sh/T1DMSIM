@@ -1,8 +1,4 @@
-"""Tests for the behaviour-off boundary and the four counterfactual tails.
-
-The geometry is SPEC/cache.md. These pin the lockstep between the arms, what the
-log carries versus what drives BG, that nothing is chopped at the boundary, and
-that only ``tail_reject_below`` rejects a row for its tails."""
+"""Tests for the behaviour-off boundary and the four counterfactual tails (SPEC/cache.md)."""
 
 import copy
 import json

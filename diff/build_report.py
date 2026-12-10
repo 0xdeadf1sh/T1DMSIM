@@ -113,10 +113,8 @@ def modd(times, bg, step_min):
 
 def sample_entropy(x, m=2, r_frac=0.2, step_min=5, interval_min=15, max_pts=4000):
     """Sample entropy SampEn(m, r), r = r_frac * std(x), at a fixed `interval_min` spacing.
-
-    Strides to a fixed interval, not count, so SampEn is independent of record length; strides
-    before dropping NaNs. Templates match only within gap-free segments: joining samples across a
-    bridged gap inflates SampEn for gappy real cohorts only. One pooled `r` serves all segments."""
+    Strides to a fixed interval, not count, so SampEn is independent of record length.
+    Templates match only within gap-free segments: a bridged gap inflates gappy cohorts' SampEn."""
     x = np.asarray(x, dtype=float)
     stride = max(1, int(round(interval_min / step_min)))
     x = x[::stride]
@@ -258,9 +256,7 @@ def episode_durations(bg, threshold, below=True, step_min=5, min_minutes=15):
 def episode_recovery_time(bg, low_thresh=70, normal_thresh=80, step_min=5,
                           min_minutes=15):
     """Time from the first sample <70 to the first later sample >=80, per hypo episode.
-
-    NaN gaps count as in-range. A dip must stay below `low_thresh` for `min_minutes`, as in
-    `episode_durations`. An episode that never re-crosses `normal_thresh` is excluded, so
+    NaN gaps count as in-range. An episode that never re-crosses `normal_thresh` is excluded, so
     "never recovered" is not read as "slow recovery"."""
     bg = bg.copy()
     bg[np.isnan(bg)] = 120.0
@@ -416,10 +412,8 @@ def assemble_cohort(name, items, regularize_fn, step_min):
 
 def assemble_sim(n_seeds=30, days=70, warmup_h=int(SIMULATOR_WARMUP_HOURS)):
     """Run the simulator once per seed and capture every output channel.
-
-    Returns `(items, raw_runs)`: the (seed_id, [(ts, bg_observed), ...]) tuples
-    `assemble_cohort` reduces, and the per-seed `generate_hours()` arrays
-    `sim_event_summary` reads, so one run serves both."""
+    Returns `(items, raw_runs)`: the (seed_id, [(ts, bg_observed), ...]) tuples `assemble_cohort`
+    reduces, and the per-seed `generate_hours()` arrays `sim_event_summary` reads."""
     print(f"Running T1DMSIM: {n_seeds} seeds × {days}d ({warmup_h}h warmup)…")
     items = []
     raw_runs = []
@@ -445,9 +439,7 @@ def trivial_regularize_5min(rows):
 
 def azt1d_event_summary(events_by_subject):
     """Per-subject insulin / carb / device-mode statistics.
-
-    Returns {"per_subject": [...], "pooled": {basal stats, bolus split, carb stats, device-mode %}}.
-    """
+    Returns {"per_subject": [...], "pooled": {basal, bolus split, carb, device-mode %}}."""
     import numpy as _np
     per = []
     all_basal = []
@@ -567,10 +559,7 @@ def azt1d_event_summary(events_by_subject):
 
 def sim_event_summary(raw_runs):
     """Per-seed insulin / carb stats from the `raw_runs` that `assemble_sim` returns.
-
-    Only integrated daily totals and basal-rate distributions, which compare with AZT1D. Per-meal
-    sizes and per-bolus counts are absent: `bolus_insulin` and `total_carb` carry active PK and
-    absorption levels, not injection events, and clustering merges overlapping curves."""
+    Daily totals and basal rates only: `bolus_insulin`/`total_carb` are PK levels, not events."""
     import numpy as _np
     per = []
     all_basal = []
@@ -1477,10 +1466,7 @@ def fig_recovery(cohorts, path):
 
 
 def fig_diurnal_lines(cohorts, path):
-    """Line overlay of hour-of-day mean BG across cohorts.
-
-    `diurnal_envelope.png`'s ±1σ bands overlap and obscure shape; this plots only the means.
-    """
+    """Line overlay of hour-of-day mean BG across cohorts."""
     fig, ax = plt.subplots(figsize=(11, 5.5))
     ax.axhspan(70, 180, color="lightgreen", alpha=0.18, label="TIR (70-180)")
     h = np.arange(24)
@@ -1500,10 +1486,7 @@ def fig_diurnal_lines(cohorts, path):
 
 
 def fig_class_balance(cohorts, path):
-    """Stacked bar of TBR2/TBR1/TIR/TAR1/TAR2 % per cohort, from per-record means.
-
-    Segments are labelled with absolute percentages.
-    """
+    """Stacked bar of TBR2/TBR1/TIR/TAR1/TAR2 % per cohort, from per-record means."""
     band_keys = ["TBR2_pct", "TBR1_pct", "TIR_pct", "TAR1_pct", "TAR2_pct"]
     band_labels = ["TBR2 <54", "TBR1 54-70", "TIR 70-180",
                    "TAR1 180-250", "TAR2 >250"]
@@ -1571,10 +1554,7 @@ def _delta(a, b, fmt="+.1f"):
 
 def _acf_threshold_lag(acf_dict, threshold):
     """Lag in minutes where ACF first drops below threshold, by linear interpolation.
-
-    `acf_dict` is a cohort's `pooled_acf` (int lag -> mean ACF). Returns +inf if the curve never
-    crosses, or the smallest sampled lag if it starts below.
-    """
+    `acf_dict`: int lag -> mean ACF; +inf if never crossed, the smallest lag if it starts below."""
     pairs = sorted((int(k), v) for k, v in acf_dict.items()
                    if v is not None and not (isinstance(v, float) and np.isnan(v)))
     if not pairs:
@@ -1724,11 +1704,7 @@ def _build_ml_section(cohorts, distances, pooled_moments, pooled_percentiles,
 def write_report_md(cohorts, distances, pooled_moments, pooled_percentiles,
                     pooled_risk, cohort_summaries, recov_summaries,
                     az_event_stats, sim_event_stats, unexpl_stats, ext, path):
-    """Template the full markdown report from computed stats.
-
-    Tables come from the same numbers as stats.json. Prose is neutral and observational (raw
-    deltas, no "matches"/"diverges" verdicts), so re-runs need no hand-editing.
-    """
+    """Template the full markdown report from computed stats, in neutral observational prose."""
     n = {x: cohorts[x] for x in ORDER}
     pm = pooled_moments
     pp = pooled_percentiles
@@ -2148,11 +2124,7 @@ def _pooled_tir(cohorts, n, key):
 
 
 def compute_extended(cohorts, pooled_moments, pooled_risk):
-    """All Section-10 extended statistics (diff/extended_stats.py).
-
-    The cadence-fair block reuses the core primitives via extended_stats.cadence_fair; only the
-    common-grid decimation is new.
-    """
+    """All Section-10 extended statistics (diff/extended_stats.py)."""
     ext = {}
 
     # --- 10.1 Cadence-fair variability (common 15-min grid) ---

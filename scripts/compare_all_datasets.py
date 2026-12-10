@@ -1,8 +1,5 @@
 """Comparison pipeline: OhioT1DM, ShanghaiT1DM, AZT1D and T1DMSIM.
-
-Loaders, stat blocks and run_pipeline for diff/build_report.py; run directly for pooled stats.
-Reads gitignored ./datasets/ohiot1dm, ShanghaiT1DM/Shanghai_T1DM and AZT1D/CGM Records.
-"""
+Loaders, stat blocks and run_pipeline for diff/build_report.py; run directly for pooled stats."""
 from __future__ import annotations
 
 import os

@@ -685,9 +685,7 @@ class Visualizer:
 
     def _draw_screenshot_toast(self):
         """Centered 'screenshot saved' modal; fades over the final SCREENSHOT_TOAST_FADE seconds.
-
-        The K_s handler clears screenshot_msg before its capture render, so the PNG never has it.
-        """
+        The K_s handler clears screenshot_msg before capturing, so the PNG never has it."""
         if self.screenshot_msg is None:
             return
         remaining = self.screenshot_msg_until - time.time()

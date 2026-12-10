@@ -1,8 +1,5 @@
 """Self-management behaviour metrics, computed alike on real logs and simulator runs.
-
-A trace is a CGM grid plus the logged carbohydrate, bolus and basal events. Every
-metric reads the log, never the truth, because a real record holds nothing else.
-"""
+Every metric reads the log (CGM grid plus logged carb, bolus, basal events), never the truth."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

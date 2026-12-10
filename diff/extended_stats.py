@@ -1,8 +1,5 @@
 """Extended statistics for the T1DMSIM-vs-real comparison, layered on build_report.py metrics.
-
-Families: extra two-sample distances; cadence-fair recompute on one 15-min grid; temporal
-structure (spectral entropy, Poincare, DFA, ACF e-fold, band Markov chain); bootstrap CIs and
-gap scores. mg/dL; NaN ignored, no sample joined across a gap, deterministic given rng_seed."""
+mg/dL; NaN ignored, no sample joined across a gap, deterministic given rng_seed."""
 from __future__ import annotations
 
 import numpy as np
@@ -23,10 +20,7 @@ def _clean(x):
 
 
 def to_common_grid(bg, step_min, target_min=15):
-    """Decimate to `target_min` minutes; returns (series, effective step_min).
-
-    5-min cohorts get stride 3; a 15-min record passes through, never up-sampled. NaN cells stay.
-    """
+    """Decimate to `target_min` minutes; returns (series, effective step_min); never up-samples."""
     bg = np.asarray(bg, dtype=float)
     stride = max(1, int(round(target_min / step_min)))
     return bg[::stride], step_min * stride
@@ -62,10 +56,7 @@ def _subsample(x, max_n, rng):
 
 def extra_distances(a, b, bins=None, common_n=None, max_n=60000, rng_seed=0):
     """Two-sample distances: energy, CvM, Anderson-Darling, TV, Hellinger, overlap (= 1 - TV).
-
-    CvM and AD grow ~linearly with n, so `common_n` subsamples every pair to one n; a pair with a
-    smaller arm would read a spuriously smaller value. The others use the full vectors.
-    """
+    CvM and AD grow ~linearly with n, so `common_n` subsamples every pair to one n."""
     a = _clean(a)
     b = _clean(b)
     out = {"energy": float("nan"), "cramer_von_mises": float("nan"),
@@ -107,10 +98,7 @@ def extra_distances(a, b, bins=None, common_n=None, max_n=60000, rng_seed=0):
 def cadence_fair(bg, step_min, mage_fn, conga_fn, acf_fn, episode_fn,
                  target_min=15):
     """Cadence-sensitive metrics on a common `target_min` grid, via the supplied primitives.
-
-    `bg` is at its native `step_min` and may hold NaN gaps. Returns MAGE, delta-SD, CONGA-1h,
-    ACF at 30/60/120 min, and hypo/hyper episodes per observed day.
-    """
+    `bg` is at its native `step_min` and may hold NaN gaps."""
     grid, eff = to_common_grid(bg, step_min, target_min)
     n_obs = int(np.sum(~np.isnan(grid)))
     days = (n_obs * eff) / (60.0 * 24.0)
@@ -134,10 +122,7 @@ def cadence_fair(bg, step_min, mage_fn, conga_fn, acf_fn, episode_fn,
 
 def poincare_sd(bg, step_min):
     """Poincare SD1 = sqrt(0.5 Var(dBG)), SD2 = sqrt(2 Var(BG) - 0.5 Var(dBG)) and their ratio.
-
-    dBG is differenced within contiguous segments, so a bridged gap adds no jump.
-    Cadence-dependent: pass a common-grid series across cohorts.
-    """
+    dBG is differenced within segments (no gap jumps); cadence-dependent: use a common grid."""
     bg = np.asarray(bg, dtype=float)
     d = np.diff(bg)
     d = d[~np.isnan(d)]
@@ -155,10 +140,7 @@ def poincare_sd(bg, step_min):
 
 def spectral_entropy(bg, step_min, nperseg=256):
     """Normalised spectral entropy of the Welch PSD (0 = single tone, 1 = white) and centroid.
-
-    Uses the longest contiguous segment, as Welch needs a gap-free window. Entropy is divided by
-    log(#bins) to lie in [0,1]; the centroid is the mean frequency in cycles/hour.
-    """
+    Longest contiguous segment (Welch needs a gap-free window); the centroid is in cycles/hour."""
     seg = _longest_contiguous(bg)
     nan = {"spectral_entropy": float("nan"), "spectral_centroid_cph": float("nan")}
     if len(seg) < 32:
@@ -205,10 +187,7 @@ def _dfa_one(seg, min_scale, max_scale, n_scales):
 
 def dfa_alpha(bg, step_min, chunk_len=256, min_scale=4, n_scales=10):
     """DFA scaling exponent alpha (~0.5 white, ~1.0 pink, ~1.5 brownian), averaged over chunks.
-
-    Finite-size bias depends on record length, so sim and real segments of different length would
-    read different alphas. Alpha is measured on fixed `chunk_len` chunks of the longest segment
-    over one scale window. The default 256 (2.7 d at 15 min) fits the shortest real segment."""
+    Fixed `chunk_len` chunks equalise finite-size bias across lengths; 256 = 2.7 d at 15 min."""
     seg = _longest_contiguous(bg)
     if len(seg) < chunk_len:
         return float("nan")
@@ -224,11 +203,8 @@ def dfa_alpha(bg, step_min, chunk_len=256, min_scale=4, n_scales=10):
 
 
 def acf_efold_min(acf_dict, target=1.0 / np.e):
-    """Lag (minutes) at which the pooled ACF first falls below `target`.
-
-    Linear interpolation between the bracketing lags of the pooled-ACF dict
-    (keys may be int or str minutes). Returns np.inf if it never drops below.
-    """
+    """Lag (minutes) at which the pooled ACF first falls below `target`, interpolated linearly.
+    The pooled-ACF dict keys may be int or str minutes; np.inf if it never drops below."""
     items = []
     for k, v in acf_dict.items():
         try:
@@ -268,10 +244,7 @@ def _band_of(v):
 
 def band_transition(bg, step_min, coarse_min=15):
     """5x5 row-stochastic transition matrix over glycemic bands, with per-band dwell times.
-
-    The series is decimated to `coarse_min`; only consecutive both-valid pairs count, so a gap
-    breaks the chain. Dwell = coarse_min / (1 - P[i,i]) minutes (mean geometric sojourn).
-    """
+    Decimated to `coarse_min`; a gap breaks the chain. Dwell = coarse_min / (1 - P[i,i]) minutes."""
     grid, eff = to_common_grid(bg, step_min, coarse_min)
     counts = np.zeros((5, 5), dtype=float)
     for i in range(len(grid) - 1):
@@ -294,10 +267,7 @@ def band_transition(bg, step_min, coarse_min=15):
 
 
 def pool_transition_counts(count_matrices, coarse_min=15):
-    """Sum per-record 5x5 count matrices into one pooled, row-stochastic matrix.
-
-    Pooling counts, not normalised matrices, weights each record by its transition volume.
-    """
+    """Sum per-record 5x5 count matrices into one pooled, row-stochastic matrix."""
     total = np.zeros((5, 5), dtype=float)
     for c in count_matrices:
         total += np.asarray(c, dtype=float)
@@ -324,11 +294,8 @@ def transition_matrix_distance(mat_a, mat_b):
 
 def bootstrap_pooled(record_arrays, stat_fn, n_boot=400, rng_seed=0,
                      ci=(2.5, 97.5)):
-    """Bootstrap a pooled statistic by resampling whole RECORDS with replacement.
-
-    `record_arrays` are per-record 1-D arrays with NaN dropped. Resampling records, not samples,
-    makes the CI reflect between-record (between-seed) uncertainty. Returns the point estimate,
-    percentile CI and replicate SD."""
+    """Bootstrap a pooled statistic resampling whole RECORDS: a between-record (between-seed) CI.
+    `record_arrays`: per-record 1-D arrays, NaN dropped; returns estimate, percentile CI, SD."""
     arrays = [np.asarray(a, dtype=float) for a in record_arrays if len(a) > 0]
     if not arrays:
         return {"point": float("nan"), "lo": float("nan"), "hi": float("nan"),
@@ -348,10 +315,8 @@ def bootstrap_pooled(record_arrays, stat_fn, n_boot=400, rng_seed=0,
 
 def gap_score(sim_val, real_vals):
     """Standardised gap z = (sim - mean(real)) / sd(real), sample SD (ddof=1) across real cohorts.
-
-    |z| < 1 is inside the real cohorts' own spread, |z| > 2 outside it. With three cohorts
-    the SD is coarse, so `within_envelope` also tests [min, max] widened by ENVELOPE_REL_TOL
-    of its span."""
+    |z| < 1 is inside the real cohorts' own spread, |z| > 2 outside it. With three cohorts the SD is
+    coarse, so `within_envelope` also tests [min, max] widened by ENVELOPE_REL_TOL of its span."""
     reals = [v for v in real_vals if v is not None and np.isfinite(v)]
     if len(reals) < 2 or sim_val is None or not np.isfinite(sim_val):
         return {"z": float("nan"), "mean_real": float("nan"),

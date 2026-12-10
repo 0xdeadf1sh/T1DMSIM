@@ -1,8 +1,5 @@
 """UVA/Padova T1D glucose-insulin model (Dalla Man 2007, Kovatchev 2009), numba-compiled.
-
-A port of simglucose's ``T1DPatient``: same states, parameters and 5 g/min eating queue,
-integrated by RK4 at 1 minute. scripts/validate_padova.py checks it against simglucose.
-"""
+A port of simglucose's ``T1DPatient`` (RK4, 1 min); scripts/validate_padova.py checks it."""
 from __future__ import annotations
 
 import json
@@ -178,10 +175,7 @@ def sample_patient(rng: np.random.Generator, pop: dict, max_tries: int = 1000) -
 
 
 def therapy(params: dict, x0, meal_g: float = 50.0) -> tuple:
-    """Correct (basal U/day, ICR g/U, CF mg/dL/U) at the steady basal ``u2ss``.
-
-    ICR returns plasma glucose to Gb 5 h after ``meal_g``; CF is the 6 h drop from 1 U.
-    """
+    """Correct (basal U/day, ICR g/U, CF mg/dL/U) at the steady basal ``u2ss``."""
     rate = params["u2ss"] * params["BW"] / 6000.0
 
     def bg_after(cho: float, bolus: float, minutes: int) -> float:
