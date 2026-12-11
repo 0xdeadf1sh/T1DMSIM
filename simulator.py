@@ -36,7 +36,7 @@ MEAL_CARB_DISCIPLINE_SCALE = 0.7  # how much s1 reduces carb intake
 # Lognormal per-patient multiplier on meal grams only, never on meal count or timing.
 MEAL_APPETITE_LOG_SIGMA = 0.43  # [FIT] between-patient appetite spread (lognormal sigma)
 MEAL_APPETITE_CLIP = (0.45, 2.05)  # smallest / largest eaters ~90 / ~370 g/day
-MEAL_CARB_SCALE = 1.08  # global trim on every meal amount; population mean ~194 g/day (Ohio)
+MEAL_CARB_SCALE = 1.08
 SNACK_CARB_MEAN = 22.9  # [FIT]
 SNACK_CARB_SIGMA = 20.0  # unused by generation
 
