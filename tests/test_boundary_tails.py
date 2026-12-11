@@ -113,9 +113,11 @@ def test_arm0_matches_an_untouched_behaviour_off_continuation():
 def test_boundary_dose_leaves_the_parent_streams_where_the_context_ended():
     cfg = _cfg()
     sim, _, _, draws = cs.simulate_to_boundary(106, cfg)
-    before = (sim.rng.bit_generator.state, sim._log_rng.bit_generator.state)
+    def streams():
+        return tuple(r.bit_generator.state for r in (sim.rng, sim._log_rng, sim._noise_rng))
+    before = streams()
     dose = cs.boundary_dose(sim, draws)
-    assert (sim.rng.bit_generator.state, sim._log_rng.bit_generator.state) == before
+    assert streams() == before
     assert dose.site_factor != 1.0
     assert dose.logged_carb_g != dose.carb_g
     assert cs.boundary_dose(sim, draws) == dose, 'so the draws stay repeatable'

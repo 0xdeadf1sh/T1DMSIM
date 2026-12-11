@@ -279,6 +279,7 @@ class TestHypoFollowupSnack:
         import simulator as _sim
         monkeypatch.setattr(_sim, "HYPO_FOLLOWUP_FRACTION", 0.3)
         monkeypatch.setattr(_sim, "INSULIN_ABSORPTION_NOISE_SIGMA", 0.0)
+        monkeypatch.setattr(_sim, "FLUX_NOISE_SIGMA_G_PER_HR", 0.0)
 
     def _trigger_correction(self, sim):
         sim.generate()

@@ -22,7 +22,7 @@ A seed fixes the patient. A day planner turns the patient's skills into events, 
 ## Model
 
 - **Physiology**: UVA/Padova 2008 (`padova.py`), a numba port of simglucose's model, 1-minute RK4. Patients are drawn from a population fitted to simglucose's 10 adults; therapy settings (basal, ICR, CF) are derived from each patient's parameters and scattered by skill.
-- **Modulators**: insulin resistance (diurnal, stress, illness, meals, glucotoxicity) divides `Vmx` and `kp3`; dawn, night dip and meal rebound add to `kp1`; alcohol suppresses liver output. There is no glucagon counter-regulation.
+- **Modulators**: insulin resistance (diurnal, stress, illness, meals, glucotoxicity) divides `Vmx` and `kp3`; dawn, night dip, meal rebound and an AR(1) glucose-flux disturbance add to `kp1`; alcohol suppresses liver output. There is no glucagon counter-regulation.
 - **Skills**: four correlated traits (diet, attentiveness, dosing, lifestyle) set meal sizes and timing, carb-count error, bolus timing, CGM check frequency and correction behaviour.
 - **Modality**: MDI, sensor-augmented pump or AID. AID runs a predictive temp-basal controller; some controllers also auto-bolus.
 - **Hypo handling**: a per-patient low threshold, CGM low and urgent-low alerts, and rule-of-15 rescues sized to the projected deficit.

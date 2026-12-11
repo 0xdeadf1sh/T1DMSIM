@@ -232,6 +232,14 @@ NOISE_AR1_RHO_SENSOR = 0.92
 NOISE_AR1_INNOV_METABOLIC = float(np.sqrt(1.0 - NOISE_AR1_RHO_METABOLIC ** 2))
 NOISE_AR1_INNOV_SENSOR = float(np.sqrt(1.0 - NOISE_AR1_RHO_SENSOR ** 2))
 
+# Insulin-independent AR(1) glucose flux (g/h) on kp1; calibrated to MetaboNet SAP CGM dynamics.
+FLUX_NOISE_SIGMA_G_PER_HR = 12.0
+FLUX_NOISE_RHO = 0.4  # per step
+FLUX_NOISE_LOG_SIGMA = 0.3  # per-patient lognormal spread of the flux SD
+
+# Keyed with the sim seed: CGM and flux noise draw one value each per step, whatever behaviour does.
+NOISE_SEED_STREAM = 1000007
+
 RARE_EVENT_PROBABILITY = 0.04  # chaotic-day rate
 RARE_EVENT_SKILL_REDUCTION = 0.3  # skilled patients still have bad days
 
@@ -784,7 +792,7 @@ class T1DMSimulator:
         self._ar_is: float = 0.0
         self._ar_carb: float = 0.0
         self._ar_insulin: float = 0.0
-        self._ar_cgm: float = 0.0
+        self._init_noise_stream(seed)
 
         self._plan_day()
 
@@ -820,7 +828,7 @@ class T1DMSimulator:
         self._ar_is = 0.0
         self._ar_carb = 0.0
         self._ar_insulin = 0.0
-        self._ar_cgm = 0.0
+        self._init_noise_stream(seed)
 
         self._pending_events = []
 
@@ -832,6 +840,14 @@ class T1DMSimulator:
 
         self._plan_day()
         self._generate_day_events()
+
+    def _init_noise_stream(self, seed: int) -> None:
+        """The per-patient flux SD, from the noise stream so self.rng is unmoved."""
+        self._noise_rng = np.random.default_rng([NOISE_SEED_STREAM, seed])
+        self._flux_sigma = FLUX_NOISE_SIGMA_G_PER_HR * float(
+            np.exp(self._noise_rng.normal(0.0, FLUX_NOISE_LOG_SIGMA)))
+        self._ar_cgm = 0.0
+        self._ar_flux = 0.0
 
     def _init_physiology(self, initial_bg: Optional[float]) -> None:
         """Fresh Padova state for ``self.patient``, its glucose set to the starting BG."""
@@ -1542,7 +1558,7 @@ class T1DMSimulator:
         """The CGM reading: Padova's interstitial glucose times AR(1) proportional noise."""
         # AR(1) sensor noise: real CGMs drift smoothly over 30-60 min, not in white-noise spikes.
         self._ar_cgm = (NOISE_AR1_RHO_SENSOR * self._ar_cgm
-                        + NOISE_AR1_INNOV_SENSOR * self.rng.normal(0, CGM_NOISE_FRACTION))
+                        + NOISE_AR1_INNOV_SENSOR * self._noise_rng.normal(0, CGM_NOISE_FRACTION))
         observed = sensed_bg * (1.0 + self._ar_cgm)
         return np.clip(observed, BG_CLAMP_MIN, BG_CLAMP_MAX)
 
@@ -1839,9 +1855,11 @@ class T1DMSimulator:
                            if (idx - c.start_time_idx) < len(c.values)]
 
         insulin_resistance_factor = self._compute_insulin_resistance(idx, active_carb=total_carb)
+        self._ar_flux = (FLUX_NOISE_RHO * self._ar_flux + float(np.sqrt(1.0 - FLUX_NOISE_RHO ** 2))
+                         * self._flux_sigma * self._noise_rng.normal())
         self._step_padova(idx, insulin_resistance_factor,
-                          dawn_g_per_hr - night_dip_g_per_hr + meal_hgo_bump, alcohol_hgo_factor,
-                          post_hypo)
+                          dawn_g_per_hr - night_dip_g_per_hr + meal_hgo_bump + self._ar_flux,
+                          alcohol_hgo_factor, post_hypo)
         egp, ra, uptake = self._padova.fluxes()
         g_per_step = p.body_weight_kg * DT_MINUTES / 1000.0
         hgo_value = egp * g_per_step

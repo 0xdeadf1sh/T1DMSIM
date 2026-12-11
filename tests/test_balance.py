@@ -21,7 +21,8 @@ def isolated_biology(monkeypatch):
                  'INSULIN_ABSORPTION_NOISE_SIGMA', 'DAWN_HGO_AMPLITUDE_MEAN',
                  'DAWN_HGO_AMPLITUDE_SIGMA', 'NIGHT_HGO_DIP_AMPLITUDE_MEAN',
                  'NIGHT_HGO_DIP_AMPLITUDE_SIGMA', 'IS_MORNING_AMPLITUDE', 'IS_EVENING_AMPLITUDE',
-                 'IS_NIGHT_DIP_AMPLITUDE', 'IS_DAILY_DRIFT_SIGMA', 'IS_FAST_NOISE_SIGMA'):
+                 'IS_NIGHT_DIP_AMPLITUDE', 'IS_DAILY_DRIFT_SIGMA', 'IS_FAST_NOISE_SIGMA',
+                 'FLUX_NOISE_SIGMA_G_PER_HR'):
         monkeypatch.setattr(simulator, name, 0.0)
 
 

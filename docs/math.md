@@ -10,7 +10,7 @@ flowchart TD
     EV["events<br/>meals · rescues · snacks · boluses · basal<br/>× injection-site quality"] --> IN["Padova inputs<br/>grams queued at 5 g/min · SC insulin · MDI basal as plasma insulin"]
     EV -.->|"guessed grams and GI, intended dose"| LOG["logged curves<br/>exported as total_carb / total_insulin; drive nothing"]
     IS["IS(t)<br/>diurnal × daily drift × illness × stress<br/>× glucotoxicity × postprandial IR"] --> MOD
-    MOD["parameter modulation<br/>÷ IR on Vmx, kp3 · dawn, night, rebound on kp1<br/>alcohol on EGP · GI and AR(1) on gut and SC rates"] --> PAD
+    MOD["parameter modulation<br/>÷ IR on Vmx, kp3 · dawn, night, rebound, AR(1) flux on kp1<br/>alcohol on EGP · GI and AR(1) on gut and SC rates"] --> PAD
     IN --> PAD["UVA/Padova ODE<br/>RK4, 5 × 1 min"]
     PAD --> BG["BG = Gp / Vg<br/>clamped on export"]
     PAD --> CGM["CGM = Gsc / Vg × AR(1) noise<br/>BG_observed"]
@@ -183,13 +183,13 @@ Insulin in U/min enters as `x 6000 / BW` pmol/kg/min.
 Each step the base parameters are rescaled:
 
     Vmx       = Vmx0 / IR(t)
-    kp1       = a_alc (kp1_0 + (dawn - night_dip + meal_rebound) * 1000 / (60 BW))
+    kp1       = a_alc (kp1_0 + (dawn - night_dip + meal_rebound + ar_flux) * 1000 / (60 BW))
     kp2       = a_alc kp2_0
     kp3       = a_alc kp3_0 / IR(t)
     kmax, kmin, kabs = base * g_gi * (1 + ar_carb)
     ka1, ka2  = base * (1 + ar_insulin)
 
-`IR(t)` is the insulin-resistance factor above; `dawn`, `night_dip` and `meal_rebound` are in g/h; `a_alc` is the alcohol envelope's factor. The GI factor is `g = clip(peak(PADOVA_GI_REF) / peak(gi), PADOVA_GI_FACTOR_CLIP)` with `peak` the mode of the §5 carb gamma; when grams `m` at factor `g_m` arrive with `Q` grams still in the gut, `g_gi <- (Q g_gi + m g_m) / (Q + m)`.
+`IR(t)` is the insulin-resistance factor above; `dawn`, `night_dip`, `meal_rebound` and `ar_flux` (Glucose-flux noise, below) are in g/h; `a_alc` is the alcohol envelope's factor. The GI factor is `g = clip(peak(PADOVA_GI_REF) / peak(gi), PADOVA_GI_FACTOR_CLIP)` with `peak` the mode of the §5 carb gamma; when grams `m` at factor `g_m` arrive with `Q` grams still in the gut, `g_gi <- (Q g_gi + m g_m) / (Q + m)`.
 
 ### Patients
 
@@ -313,6 +313,17 @@ AR(1) multiplicative terms on Padova's gut rates and subcutaneous absorption rat
     ar_insulin ~ AR(1) of N(0, INSULIN_ABSORPTION_NOISE_SIGMA)   scales ka1, ka2
 
 Absorption noise is physiology, not a property of the record: the logged curves never see it.
+
+### Glucose-flux noise
+
+An additive AR(1) term in g/h on `kp1`, independent of insulin, standing for glucose appearance and disposal the model does not carry (counter-regulation, activity, unlogged intake):
+
+    sigma_p  = FLUX_NOISE_SIGMA_G_PER_HR * exp(N(0, FLUX_NOISE_LOG_SIGMA))      per patient
+    ar_flux  = FLUX_NOISE_RHO * ar_flux + sqrt(1 - FLUX_NOISE_RHO^2) * N(0, sigma_p)   per step
+
+`EGP = max(0, ...)` clips the negative side once insulin has suppressed production, so the term raises mean BG slightly. The constants are calibrated to the per-subject distribution, over MetaboNet's open-loop pump (SAP) subjects, of four CGM statistics: the share of 30-min-ahead change explained by a linear predictor on the past hour, its 10–90% residual width, the lag-6 autocorrelation of 5-min deltas, and the SDs of the first and second differences. Simulated SAP patients are scored against them.
+
+`ar_flux` and the CGM's `ar_cgm` draw from their own stream, `default_rng([NOISE_SEED_STREAM, seed])`, one value each per step. The patient, the plan and every behavioural draw on `self.rng` are therefore independent of both, and deep copies of a simulator — the cache's tail arms — continue the same noise whatever dose each receives.
 
 ### Stress IS envelope
 
