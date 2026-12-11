@@ -58,7 +58,7 @@ def built_cache(tmp_path_factory):
     # 576 steps (48 h), not 120: a sparse channel with no event fits std = 0, refused.
     cs.build_cache(
         out_dir=str(out), pool_size=8, context_steps=576, warmup_hours=5.0,
-        n_jobs=1, dataset_md="", baseline_stats=None, seed_salt=13,
+        n_jobs=1, dataset_md="", seed_salt=13,
     )
     return str(out)
 
@@ -91,7 +91,7 @@ def test_norm_stats_match_direct_recompute(built_cache):
 
 def test_norm_stats_deterministic(tmp_path):
     kw = dict(pool_size=8, context_steps=576, warmup_hours=5.0, n_jobs=1,
-              dataset_md="", baseline_stats=None, seed_salt=21)
+              dataset_md="", seed_salt=21)
     cs.build_cache(out_dir=str(tmp_path / "a"), **kw)
     cs.build_cache(out_dir=str(tmp_path / "b"), **kw)
     with open(os.path.join(str(tmp_path / "a"), cs.NORM_STATS_FILE)) as f:

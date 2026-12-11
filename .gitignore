@@ -7,7 +7,6 @@ build/
 .eggs/
 *.png
 !screenshots/*.png
-!diff/figures/*.png
 *.npz
 .venv/
 venv/

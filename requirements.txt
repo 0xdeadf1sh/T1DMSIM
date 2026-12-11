@@ -9,12 +9,8 @@ pytest>=8.0
 # Dataset caching tool (cache_simulator.py) -- compressed .b2nd trajectory pools
 blosc2>=4.0
 
-# Dataset comparison + diff report tooling (scripts/, diff/)
+# Behaviour fit and Padova reference tooling (diff/, scripts/)
 pandas>=2.0
-scipy>=1.11
-matplotlib>=3.8
-xlrd>=2.0.1     # read the legacy-.xls ShanghaiT1DM corpus
-openpyxl        # read the .xlsx ShanghaiT1DM records
 pyarrow>=15     # read MetaboNet parquet (diff/build_behaviour_targets.py)
 
 # UVA/Padova reference (scripts/validate_padova.py, scripts/fit_padova_population.py).

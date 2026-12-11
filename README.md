@@ -37,7 +37,7 @@ The CGM reads interstitial glucose with AR(1) noise. Exported BG is clamped to 1
 Python 3.10+.
 
 ```bash
-pip install numpy numba scipy pygame pytest
+pip install numpy numba pygame pytest
 python visualizer.py --seed 7 --hours 48
 ```
 

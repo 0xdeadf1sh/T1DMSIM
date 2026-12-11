@@ -228,7 +228,7 @@ def test_tail_filter_off_keeps_every_tail(tmp_path, monkeypatch):
     out = str(tmp_path / 'railed')
     report = cs.build_cache(
         out_dir=out, pool_size=6, context_steps=576, warmup_hours=24.0, n_jobs=1,
-        dataset_md='', baseline_stats=None, seed_salt=0, events=True,
+        dataset_md='', seed_salt=0, events=True,
         tail_reject_below=0.0,
     )
     assert report['corpus']['n_patients'] == 6
@@ -250,7 +250,7 @@ def test_tail_filter_redraws_the_dose_below_the_floor(tmp_path, monkeypatch):
     out = str(tmp_path / 'floored')
     report = cs.build_cache(
         out_dir=out, pool_size=8, context_steps=576, warmup_hours=24.0, n_jobs=1,
-        dataset_md='', baseline_stats=None, seed_salt=0, events=True,
+        dataset_md='', seed_salt=0, events=True,
     )
     assert report['tail_reject_below'] == cs.DEFAULT_TAIL_REJECT_BELOW
     assert report['sampling']['n_dose_redraws'] > 0, 'some dose was re-drawn'
@@ -261,7 +261,7 @@ def test_tail_filter_redraws_the_dose_below_the_floor(tmp_path, monkeypatch):
 def test_tail_dose_arrays_are_the_boundary_step(tmp_path):
     out = str(tmp_path / 'doses')
     cs.build_cache(out_dir=out, pool_size=4, context_steps=288, warmup_hours=5.0,
-                   n_jobs=1, dataset_md='', baseline_stats=None, events=True)
+                   n_jobs=1, dataset_md='', events=True)
     for name in cs.EVENT_CHANNELS:
         step0 = np.asarray(blosc2.open(os.path.join(out, f'tail_{name}.b2nd'), mode='r'))[:, :, 0]
         dose = np.asarray(blosc2.open(os.path.join(out, f'tail_dose_{name}.b2nd'), mode='r'))
@@ -278,7 +278,7 @@ def test_tail_dose_arrays_are_the_boundary_step(tmp_path):
 def test_array_shapes_on_disk(tmp_path):
     out = str(tmp_path / 'shapes')
     cs.build_cache(out_dir=out, pool_size=4, context_steps=288, warmup_hours=5.0,
-                   n_jobs=1, dataset_md='', baseline_stats=None, events=True)
+                   n_jobs=1, dataset_md='', events=True)
     for name in cs.channel_names(True):
         arr = np.asarray(blosc2.open(os.path.join(out, f'{name}.b2nd'), mode='r'))
         assert arr.shape == (4, 288)
@@ -290,7 +290,7 @@ def test_array_shapes_on_disk(tmp_path):
 def test_skills_round_trip(tmp_path):
     out = str(tmp_path / 'skills')
     cs.build_cache(out_dir=out, pool_size=4, context_steps=288, warmup_hours=5.0,
-                   n_jobs=1, dataset_md='', baseline_stats=None, seed_salt=3,
+                   n_jobs=1, dataset_md='', seed_salt=3,
                    rail_low=-1e9, rail_high=1e9, tail_reject_below=0.0)
     skills = np.load(os.path.join(out, cs.SKILLS_FILE))
     assert skills.shape == (4, len(cs.SKILL_NAMES))
@@ -308,7 +308,7 @@ def test_start_hour_varies_across_rows(tmp_path):
     assert len(offsets) >= 10, 'the boundary hour must not be fixed'
     out = str(tmp_path / 'hours')
     cs.build_cache(out_dir=out, pool_size=8, context_steps=288, warmup_hours=5.0,
-                   n_jobs=1, dataset_md='', baseline_stats=None)
+                   n_jobs=1, dataset_md='')
     hod = np.asarray(blosc2.open(os.path.join(out, 'hour_of_day.b2nd'), mode='r'))[:, 0]
     assert len(set(hod.tolist())) >= 3
 
@@ -368,13 +368,13 @@ def test_force_keeps_the_old_cache_when_the_args_are_bad(tmp_path):
     (out / 'meta.json').write_text('{}')
     with pytest.raises(ValueError):
         cs.build_cache(out_dir=str(out), pool_size=2, context_steps=0, force=True, n_jobs=1,
-                       dataset_md='', baseline_stats=None)
+                       dataset_md='')
     assert (out / 'meta.json').exists()
 
 
 def _tiny_build(out, **kw):
     return cs.build_cache(out_dir=str(out), pool_size=2, context_steps=12, warmup_hours=2.0,
-                          n_jobs=1, dataset_md='', baseline_stats=None, tail_steps=2, **kw)
+                          n_jobs=1, dataset_md='', tail_steps=2, **kw)
 
 
 def test_force_through_a_symlink_replaces_the_target(tmp_path):
@@ -400,7 +400,6 @@ def test_modality_flag_draws_every_patient_on_it(tmp_path, modality, code):
     report = cs.build_cache(out_dir=str(out), pool_size=6, context_steps=12, warmup_hours=2.0,
                             n_jobs=1, dataset_md='', tail_steps=2, modality=modality)
     assert np.all(np.load(out / cs.MODALITY_FILE) == code)
-    assert report['params']['baseline_stats'] is None
     mdi, aid = cs.modality_shares(modality)
     assert report['modality_mdi_fraction'] == mdi and report['pump_aid_fraction'] == aid
     assert T1DMSimulator.__init__.__globals__['MODALITY_MDI_FRACTION'] == 0.5, 'restored'
@@ -465,7 +464,7 @@ def test_capped_low_suspend_rearms_only_after_the_rearm_window():
 def test_dataset_md_reports_the_tails(tmp_path):
     report = cs.build_cache(
         out_dir=str(tmp_path / 'md'), pool_size=4, context_steps=288, warmup_hours=5.0,
-        n_jobs=1, dataset_md='', baseline_stats=None,
+        n_jobs=1, dataset_md='',
     )
     md = cs._render_dataset_md(report)
     assert '## Counterfactual tails' in md

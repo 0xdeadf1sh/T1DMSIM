@@ -134,23 +134,6 @@ BG_LOW = 70.0
 BG_HIGH = 180.0
 BG_VERY_HIGH = 250.0
 
-# 1 mg/dL histogram over the clamp span, derived: a literal 40 floor would drop sub-40 readings.
-BG_HIST_EDGES = np.arange(BG_CLAMP_MIN, BG_CLAMP_MAX + 1.0, 1.0)
-
-DEFAULT_BASELINE_STATS = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), 'diff', 'stats.json'
-)
-
-
-def _kovatchev_numerators(bg: np.ndarray) -> tuple[float, float]:
-    """Sums of the Kovatchev (1997) LBGI/HBGI per-reading risk terms over ``bg``.
-    Matches ``diff/build_report.kovatchev_risk``; the caller divides by the pooled reading count."""
-    # Clinical domain floor is 20 mg/dL (SPEC/invariants.md, T1DMDROID CLINICAL_BG_CLAMP_MIN).
-    f = 1.509 * (np.log(np.clip(bg, 20.0, None)) ** 1.084 - 5.381)
-    rl = 10.0 * np.minimum(f, 0.0) ** 2
-    rh = 10.0 * np.maximum(f, 0.0) ** 2
-    return float(rl.sum(dtype=np.float64)), float(rh.sum(dtype=np.float64))
-
 
 # Normalization stats the T1DMAI model reads; self-contained, no T1DMAI import.
 
@@ -712,12 +695,9 @@ def _fsync_dir(path: str) -> None:
 def _transcode_to_blosc2(
     partial_dir: str, specs: dict[str, tuple[tuple[int, ...], Any]],
     rows_per_chunk: int, clevel: int, nthreads: int, events: bool = False,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any], dict[str, dict[str, float]]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, float]]]:
     """Convert each staging ``.npy`` to a compressed ``.b2nd`` and delete the source.
-    Returns ``(inventory, bg_dist, norm_acc)``: byte counts, context bg stats, norm power sums."""
-    bg_hist = np.zeros(len(BG_HIST_EDGES) - 1, dtype=np.float64)
-    bg_dist = {'sum': 0.0, 'sum_sq': 0.0, 'sum_cube': 0.0,
-               'sum_rl': 0.0, 'sum_rh': 0.0, 'n': 0}
+    Returns ``(inventory, norm_acc)``: byte counts and norm power sums."""
     norm_sources = _norm_sources(events)
     norm_acc: dict[str, dict[str, float]] = {
         norm: {'sum': 0.0, 'sum_sq': 0.0, 'n': 0, 'max': 0.0}
@@ -763,16 +743,6 @@ def _transcode_to_blosc2(
                 r1 = min(r0 + rows_per_block, pool_size)
                 block = np.asarray(src[r0:r1])
                 dst[r0:r1] = block
-                if name == 'bg_observed':
-                    v = block.reshape(-1).astype(np.float64)
-                    bg_hist += np.histogram(v, bins=BG_HIST_EDGES)[0]
-                    bg_dist['sum'] += float(v.sum())
-                    bg_dist['sum_sq'] += float((v * v).sum())
-                    bg_dist['sum_cube'] += float((v * v * v).sum())
-                    rl, rh = _kovatchev_numerators(v)
-                    bg_dist['sum_rl'] += rl
-                    bg_dist['sum_rh'] += rh
-                    bg_dist['n'] += int(v.size)
                 if name in norm_sources:
                     tv = _norm_forward(name, block)
                     na = norm_acc[norm_sources[name]]
@@ -806,71 +776,7 @@ def _transcode_to_blosc2(
             f'{cbytes / 1e6:8.2f} MB ({ratio:.2f}x)',
             flush=True,
         )
-    bg_dist['hist'] = bg_hist.tolist()
-    return inventory, bg_dist, norm_acc
-
-
-def _hist_percentile(hist: np.ndarray, edges: np.ndarray, q: float) -> float:
-    """Linear-interpolated q-th percentile (0-100) from a histogram."""
-    total = float(hist.sum())
-    if total <= 0:
-        return float('nan')
-    target = (q / 100.0) * total
-    cum = np.cumsum(hist)
-    idx = int(np.searchsorted(cum, target, side='left'))
-    idx = min(idx, len(hist) - 1)
-    below = float(cum[idx - 1]) if idx > 0 else 0.0
-    within = (target - below) / hist[idx] if hist[idx] > 0 else 0.0
-    lo, hi = float(edges[idx]), float(edges[idx + 1])
-    return lo + within * (hi - lo)
-
-
-def _pool_distribution(bg_dist: dict[str, Any]) -> dict[str, float]:
-    """Pooled bg_observed moments / percentiles / LBGI-HBGI from the transcode aggregates."""
-    n = bg_dist['n']
-    if not n:
-        return {}
-    hist = np.asarray(bg_dist['hist'], dtype=np.float64)
-    mean = bg_dist['sum'] / n
-    var = max(bg_dist['sum_sq'] / n - mean * mean, 0.0)
-    std = var ** 0.5
-    m3 = bg_dist['sum_cube'] / n - 3 * mean * (bg_dist['sum_sq'] / n) + 2 * mean ** 3
-    skew = m3 / (std ** 3) if std > 0 else 0.0
-    p = {q: _hist_percentile(hist, BG_HIST_EDGES, q) for q in (5, 25, 50, 75, 95)}
-    return {
-        'mean': mean, 'std': std, 'cv_pct': 100.0 * std / mean if mean else 0.0,
-        'skew': skew, 'median': p[50],
-        'p5': p[5], 'p25': p[25], 'p75': p[75], 'p95': p[95],
-        'lbgi': bg_dist['sum_rl'] / n, 'hbgi': bg_dist['sum_rh'] / n,
-    }
-
-
-def _load_baseline_stats(path: str) -> dict[str, Any] | None:
-    """The unbiased-simulator baseline (``datasets.Sim``) from the diff report's ``stats.json``."""
-    try:
-        with open(path) as f:
-            sim = json.load(f)['datasets']['Sim']
-        pm, pp, pr, sm = (sim['pooled_moments'], sim['pooled_percentiles'],
-                          sim['pooled_risk'], sim['summary'])
-
-        def band(key: str) -> float:
-            return sm[key]['mean'] / 100.0
-
-        return {
-            'source': path,
-            'n_records': sim.get('n_records'),
-            'mean': pm['mean'], 'std': pm['std'], 'median': pm['median'],
-            'cv_pct': pm['cv_pct'], 'skew': pm['skew'],
-            'p5': pp['p5'], 'p25': pp['p25'], 'p75': pp['p75'], 'p95': pp['p95'],
-            'lbgi': pr['LBGI_pooled'], 'hbgi': pr['HBGI_pooled'],
-            'frac_below54': band('TBR2_pct'),
-            'frac_below70': band('TBR1_pct') + band('TBR2_pct'),
-            'frac_in_range': band('TIR_pct'),
-            'frac_above180': band('TAR1_pct') + band('TAR2_pct'),
-            'frac_above250': band('TAR2_pct'),
-        }
-    except (OSError, KeyError, ValueError, TypeError):
-        return None
+    return inventory, norm_acc
 
 
 def _finalize_report(
@@ -878,8 +784,6 @@ def _finalize_report(
     params: dict[str, Any],
     inventory: dict[str, dict[str, Any]],
     side_bytes: dict[str, int],
-    bg_dist: dict[str, Any],
-    baseline: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Reduce the accumulator + inventory into the numbers DATASET.md renders."""
     n = acc.n_rows
@@ -968,8 +872,6 @@ def _finalize_report(
             'class_in_range': frac(sums['in_range']),
             'class_hyper': frac(sums['above180']),
         },
-        'distribution': _pool_distribution(bg_dist),
-        'baseline': baseline,
         'icr': {
             'mean': acc.icr_sum / n if n else 0.0,
             'min': acc.icr_min if n else 0.0,
@@ -1039,47 +941,6 @@ def _fmt_years(years: float) -> str:
     if years >= 1:
         return f'{years:.1f} years'
     return f'{years:.2f} years'
-
-
-def _render_comparison(report: dict[str, Any]) -> list[str]:
-    """The 'Distribution vs the baseline simulator' section: this pool against ``datasets.Sim``
-    in the diff report's stats.json. Empty if no baseline was available."""
-    dist = report.get('distribution') or {}
-    base = report.get('baseline')
-    gly = report['glycemia']
-    if not base or not dist:
-        return []
-
-    # (label, pool value, baseline value, format, delta-as-points?)
-    rows = [
-        ('Mean BG (mg/dL)', dist['mean'], base['mean'], '.1f', False),
-        ('Median', dist['median'], base['median'], '.1f', False),
-        ('Std', dist['std'], base['std'], '.1f', False),
-        ('CV (%)', dist['cv_pct'], base['cv_pct'], '.1f', False),
-        ('Skew', dist['skew'], base['skew'], '.2f', False),
-        ('p5', dist['p5'], base['p5'], '.1f', False),
-        ('p25', dist['p25'], base['p25'], '.1f', False),
-        ('p75', dist['p75'], base['p75'], '.1f', False),
-        ('p95', dist['p95'], base['p95'], '.1f', False),
-        ('Time <54 (%)', 100 * gly['frac_below54'], 100 * base['frac_below54'], '.2f', True),
-        ('Time <70 (%)', 100 * gly['frac_below70'], 100 * base['frac_below70'], '.2f', True),
-        ('TIR 70–180 (%)', 100 * gly['frac_in_range'], 100 * base['frac_in_range'], '.2f', True),
-        ('Time >180 (%)', 100 * gly['frac_above180'], 100 * base['frac_above180'], '.2f', True),
-        ('Time >250 (%)', 100 * gly['frac_above250'], 100 * base['frac_above250'], '.2f', True),
-        ('LBGI (hypo risk)', dist['lbgi'], base['lbgi'], '.2f', False),
-        ('HBGI (hyper risk)', dist['hbgi'], base['hbgi'], '.2f', False),
-    ]
-
-    L: list[str] = []
-    L.append('## Distribution vs the baseline simulator')
-    L.append('')
-    L.append('| Metric | This pool | Baseline sim | Δ |')
-    L.append('|---|---|---|---|')
-    for label, pv, bv, fmt, _ in rows:
-        delta = pv - bv
-        L.append(f'| {label} | {pv:{fmt}} | {bv:{fmt}} | {delta:+{fmt}} |')
-    L.append('')
-    return L
 
 
 def _render_tails(report: dict[str, Any]) -> list[str]:
@@ -1160,7 +1021,6 @@ def _render_dataset_md(report: dict[str, Any]) -> str:
     lines.append(f'| Hyper | > 180 | {pct(gly["class_hyper"])} |')
     lines.append('')
 
-    lines.extend(_render_comparison(report))
     lines.extend(_render_tails(report))
 
     lines.append('## Per-array inventory')
@@ -1236,7 +1096,6 @@ def build_cache(
     tail_reject_below: float = DEFAULT_TAIL_REJECT_BELOW,
     seed_salt: int = 0,
     dataset_md: str = 'DATASET.md',
-    baseline_stats: str | None = DEFAULT_BASELINE_STATS,
     force: bool = False,
     events: bool = False,
     modality: str = 'mixed',
@@ -1244,9 +1103,6 @@ def build_cache(
     """Build the cache at ``out_dir`` atomically and emit ``dataset_md``."""
     out_dir = os.path.realpath(out_dir)
     mdi_share, aid_share = modality_shares(modality)
-    if modality != 'mixed' and baseline_stats:
-        print(f'Baseline:           skipped, it is the mixed population, not {modality}')
-        baseline_stats = None
     if pool_size < 1:
         raise ValueError(f'pool_size must be >= 1, got {pool_size}')
     if not rail_low < rail_high:
@@ -1372,14 +1228,10 @@ def build_cache(
         print(f'Transcoding {len(specs)} arrays to blosc2 (rows/chunk={effective_rpc})...', flush=True)
 
         t_trans = time.time()
-        inventory, bg_dist, norm_acc = _transcode_to_blosc2(
+        inventory, norm_acc = _transcode_to_blosc2(
             partial_dir, specs, effective_rpc, zstd_clevel, n_jobs, events
         )
         print(f'Transcode finished in {time.time() - t_trans:.1f}s.')
-
-        baseline = _load_baseline_stats(baseline_stats) if baseline_stats else None
-        if baseline_stats and baseline is None:
-            print(f'  (baseline comparison skipped: {baseline_stats} unavailable)', flush=True)
 
         side_bytes: dict[str, int] = {}
         for fname, arr in (('icr.npy', icr_arr), (SKILLS_FILE, skills_arr),
@@ -1418,9 +1270,8 @@ def build_cache(
             'modality': modality,
             'modality_mdi_fraction': float(mdi_share),
             'pump_aid_fraction': float(aid_share),
-            'baseline_stats': baseline['source'] if baseline else None,
         }
-        report = _finalize_report(acc, params, inventory, side_bytes, bg_dist, baseline)
+        report = _finalize_report(acc, params, inventory, side_bytes)
         # The stats files land before the meta.json sentinel, fsync'd in the same flow.
         curves_acc, events_acc = _split_norm_acc(norm_acc)
         for fname, acc_part in ((NORM_STATS_FILE, curves_acc),
@@ -1522,11 +1373,6 @@ def main() -> int:
                         help='Salt folded into every seed; change to draw an independent corpus.')
     parser.add_argument('--dataset-md', type=str, default='DATASET.md',
                         help='Path for the rendered statistics report (empty to skip).')
-    parser.add_argument('--baseline-stats', type=str, default=DEFAULT_BASELINE_STATS,
-                        help='diff/stats.json to source the unbiased-simulator baseline for '
-                             'the DATASET.md distribution comparison.')
-    parser.add_argument('--no-baseline', action='store_true',
-                        help='Skip the baseline distribution comparison in DATASET.md.')
     parser.add_argument('--force', action='store_true',
                         help='Replace an existing --out-dir once the new cache is built.')
     parser.add_argument('--events', action='store_true',
@@ -1535,8 +1381,7 @@ def main() -> int:
                              f'{NORM_STATS_EVENTS_FILE}.')
     parser.add_argument('--modality', choices=MODALITIES, default='mixed',
                         help='Therapy of every patient: mdi, sap (sensor-augmented pump), aid '
-                             '(automated delivery), or the simulator\'s mixed population. '
-                             'Single-modality builds skip the mixed-population baseline.')
+                             '(automated delivery), or the simulator\'s mixed population.')
     parser.add_argument('--rerender-report', type=str, default=None, metavar='CACHE_DIR',
                         help='Re-emit DATASET.md for an already-built cache from its '
                              'meta.json, without regenerating any trajectories.')
@@ -1578,7 +1423,6 @@ def main() -> int:
         tail_reject_below=args.tail_reject_below,
         seed_salt=args.seed_salt,
         dataset_md=args.dataset_md,
-        baseline_stats=None if args.no_baseline else args.baseline_stats,
         force=args.force,
         events=args.events,
         modality=args.modality,

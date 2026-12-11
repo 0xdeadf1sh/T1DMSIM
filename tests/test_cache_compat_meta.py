@@ -22,7 +22,6 @@ def test_meta_carries_flat_compat_keys(tmp_path):
         warmup_hours=48.0,
         n_jobs=1,
         dataset_md='',
-        baseline_stats=None,
         force=True,
     )
 
