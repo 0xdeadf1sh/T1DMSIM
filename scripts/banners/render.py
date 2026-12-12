@@ -76,12 +76,6 @@ def text(x, y, s, size, fill, weight=400, anchor='start', ls=0.0):
             f'fill="{fill}" text-anchor="{anchor}" letter-spacing="{ls}">{esc(s)}</text>')
 
 
-def spans(parts, sep, x, y, size, fill, ls=0.0):
-    s = f'<tspan fill="{DIM}">{esc(sep)}</tspan>'.join(f'<tspan>{esc(p)}</tspan>' for p in parts)
-    return (f'<text x="{x}" y="{y}" font-size="{size}" fill="{fill}" letter-spacing="{ls}" '
-            f'xml:space="preserve">{s}</text>')
-
-
 def poly(pts, stroke, width, extra=''):
     d = ' '.join(f'{x:.1f},{y:.1f}' for x, y in pts)
     return (f'<polyline points="{d}" fill="none" stroke="{stroke}" stroke-width="{width}" '
@@ -148,9 +142,10 @@ class Axes:
                 text(self.x1, self.y1 + 30, right_label, 14, DIM, anchor='end', ls=2)]
 
 
-def wrap(body):
+def wrap(body, css=''):
+    style = f'<style>{css}</style>\n' if css else ''
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">\n'
-            f'<rect width="{W}" height="{H}" fill="{BG}"/>\n{PATTERN}\n'
+            f'{style}<rect width="{W}" height="{H}" fill="{BG}"/>\n{PATTERN}\n'
             f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" fill="none" stroke="{LINE}"/>\n'
             f'<g font-family="{FONT}">\n' + '\n'.join(body) + '\n</g>\n</svg>\n')
 
@@ -224,50 +219,182 @@ def ai_banner():
     return wrap(o)
 
 
+LOOP = 8.0
+CYAN, GREEN, MAG = '#39c5cf', '#3fb950', '#db61a2'
+MONO = "'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace"
+FACE = ['...#####...',
+        '..#.....#..',
+        '.#.......#.',
+        '#.........#',
+        '#..##.##..#',
+        '#.........#',
+        '#....#....#',
+        '#....#....#',
+        '#.........#',
+        '#..#...#..#',
+        '.#..###..#.',
+        '..#.....#..',
+        '...#####...']
+
+
+class Anim:
+    def __init__(self):
+        self.names, self.css = {}, []
+
+    def __call__(self, stops, delay=0.0, period=LOOP):
+        stops = sorted(stops)
+        if stops[0][0] > 0:
+            stops.insert(0, (0.0, stops[0][1]))
+        if stops[-1][0] < period:
+            stops.append((period, stops[-1][1]))
+        body = ''.join(f'{100 * t / period:.2f}%{{{d}}}' for t, d in stops)
+        if body not in self.names:
+            self.names[body] = f'k{len(self.names)}'
+            self.css.append(f'@keyframes {self.names[body]}{{{body}}}')
+        return f'style="animation:{self.names[body]} {period}s linear {delay:.2f}s infinite both"'
+
+    def fade(self, pts, delay=0.0):
+        return self([(t, f'opacity:{v}') for t, v in pts], delay)
+
+    def move(self, pts):
+        return self([(t, f'opacity:{o};transform:translate({x:.1f}px,{y:.1f}px)') for t, x, y, o in pts])
+
+
+def mono(x, y, s, size, fill, anchor='start', ls=0.0, extra=''):
+    return (f'<text x="{x:.1f}" y="{y:.1f}" font-family="{MONO}" font-size="{size}" fill="{fill}" '
+            f'text-anchor="{anchor}" letter-spacing="{ls}" {extra}>{esc(s)}</text>')
+
+
+def hexes(rng, n):
+    return ''.join(rng.choice('0123456789ABCDEF') for _ in range(n))
+
+
+def flicker(a, rng, x, y, n, size, fill, layers=3):
+    o = []
+    for k in range(layers):
+        st = a([(0.0, 'opacity:1'), (0.149, 'opacity:1'), (0.15, 'opacity:0')], -0.15 * k, 0.15 * layers)
+        o.append(mono(x, y, hexes(rng, n), size, fill, extra=st + (' opacity="0"' if k else '')))
+    return o
+
+
+def key(x, y, col):
+    return (f'<g fill="none" stroke="{col}" stroke-width="2.5">'
+            f'<circle cx="{x}" cy="{y}" r="8"/><path d="M{x + 8},{y} H{x + 34} M{x + 26},{y} v7 M{x + 32},{y} v7"/></g>')
+
+
 def droid_banner():
+    a, rng = Anim(), random.Random(9)
     o = left('Polyphemus', 'A private health app for Android',
              ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'])
-    o += frame('RECORDS', 'ON DEVICE')
-    x0, y0, x1, y1 = PX[0], PX[1] + HEAD, PX[2], PX[3] - 48
-    cols, rows = 3, 2
-    cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
-    for r in range(1, rows + 1):
-        o.append(f'<line x1="{x0}" y1="{y0 + r * ch:.1f}" x2="{x1}" y2="{y0 + r * ch:.1f}" stroke="{LINE}"/>')
-    for c in range(1, cols):
-        o.append(f'<line x1="{x0 + c * cw:.1f}" y1="{y0}" x2="{x0 + c * cw:.1f}" y2="{y1}" stroke="{LINE}"/>')
-    rng = random.Random(21)
-    cells = [('WEIGHT', 'kg', 78.4, 0.25, '{:.1f}', '#58a6ff'),
-             ('BLOOD PRESSURE', 'mmHg', 121, 3.0, '{:.0f}/79', '#db61a2'),
-             ('SLEEP', 'h', 7.1, 0.5, '{:.1f}', '#a78bfa'),
-             ('RESTING HR', 'bpm', 61, 1.5, '{:.0f}', '#3fb950'),
-             ('SPO2', '%', 97.5, 0.4, '{:.0f}', '#2dd4bf'),
-             ('GLUCOSE', 'mg/dL', None, 0, '{:.0f}', ACC)]
-    bg = DATA['11']['bg'][:288]
-    end = max(i for i, v in enumerate(bg) if 100 <= v <= 140)
-    bg = bg[max(0, end - 287):end + 1]
-    for k, (lab, unit, mu, sd, fmt, col) in enumerate(cells):
-        cx, cy = x0 + (k % cols) * cw, y0 + (k // cols) * ch
-        if mu is None:
-            vals = bg
-        else:
-            v, vals = mu, []
-            for _ in range(30):
-                v += rng.gauss(0, sd) + (mu - v) * 0.2
-                vals.append(v)
-        o.append(text(cx + 20, cy + 30, lab, 14, MUTED, ls=2))
-        o.append(text(cx + cw - 20, cy + 30, unit, 14, DIM, anchor='end'))
-        o.append(text(cx + 20, cy + 76, fmt.format(vals[-1]), 36, FG, 700))
-        lo, hi = min(vals), max(vals)
-        span = (hi - lo) or 1
-        sx0, sx1, sy0, sy1 = cx + 160, cx + cw - 20, cy + 48, cy + ch - 20
-        pts = [(sx0 + (sx1 - sx0) * i / (len(vals) - 1), sy1 - (sy1 - sy0) * (u - lo) / span)
-               for i, u in enumerate(vals)]
-        o.append(poly(pts, col, 2.2))
-        o.append(sq(pts[-1][0], pts[-1][1], 7, col))
-    o.append(text(PX[0] + 20, PX[3] - 18, 'ANALYZE', 14, ACC, 700, ls=2))
-    o.append(spans(['photo', 'encrypt on phone', 'server computes on ciphertext', 'decrypt on phone'], '   ->   ',
-                   PX[0] + 124, PX[3] - 18, 17, SOFT))
-    return wrap(o)
+    y0, y1 = 272, 586
+    dev, srv = (72, 612), (680, 1208)
+    for (x0, x1), lab, col in ((dev, 'DEVICE', CYAN), (srv, 'SERVER', MUTED)):
+        o.append(f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" fill="{PANEL}" '
+                 f'fill-opacity="0.85" stroke="{col}" stroke-opacity="0.7" stroke-dasharray="8 6"/>')
+        o.append(mono(x0 + 18, y0 + 28, lab, 14, col, ls=3))
+    o.append(f'<line x1="{dev[1]}" y1="444" x2="{srv[0]}" y2="444" stroke="{ACC}" stroke-opacity="0.5" '
+             f'stroke-dasharray="3 5" stroke-width="1.5"/>')
+
+    px, py, pw, ph = 100, 314, 136, 260
+    sx, sy, sw, sh = px + 8, py + 22, pw - 16, ph - 44
+    o.append(f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="16" fill="{BG}" stroke="{FG}" stroke-width="2.5"/>')
+    o.append(f'<line x1="{px + pw / 2 - 14}" y1="{py + 11}" x2="{px + pw / 2 + 14}" y2="{py + 11}" '
+             f'stroke="{DIM}" stroke-width="3" stroke-linecap="round"/>')
+    o.append(f'<rect x="{sx}" y="{sy}" width="{sw}" height="{sh}" fill="{PANEL}" stroke="{LINE}"/>')
+
+    c = 10
+    fx, fy = sx + (sw - c * len(FACE[0])) / 2, sy + 22
+    face = [f'<g {a.fade([(0, 1), (6.3, 1), (6.55, 0), (7.95, 0)])}>']
+    for r, row in enumerate(FACE):
+        t = 0.25 + r * 0.07
+        face.append(f'<g {a.fade([(0, 0), (t, 0), (t + 0.06, 1), (7.9, 1)])}>')
+        for k, ch in enumerate(row):
+            op = 1 if ch == '#' else 0.12
+            face.append(f'<rect x="{fx + k * c:.1f}" y="{fy + r * c:.1f}" width="{c - 2}" height="{c - 2}" '
+                        f'fill="{CYAN}" fill-opacity="{op}"/>')
+        face.append('</g>')
+    face.append(mono(sx + sw / 2, fy + 13 * c + 30, 'PHOTO', 12, CYAN, 'middle', 3))
+    face.append('</g>')
+    o += face
+    o.append(f'<rect x="{sx}" y="{fy - 4}" width="{sw}" height="2" fill="{CYAN}" opacity="0" '
+             + a.move([(0, 0, 0, 0), (0.2, 0, 0, 0), (0.25, 0, 0, 1), (1.2, 0, 13 * c + 6, 1),
+                       (1.25, 0, 13 * c + 6, 0)]) + '/>')
+
+    res = [f'<g opacity="0" {a.fade([(0, 0), (6.6, 0), (6.8, 1), (7.7, 1), (7.95, 0)])}>',
+           mono(sx + 10, sy + 24, 'RESULT', 12, CYAN, ls=2),
+           mono(sx + sw - 8, sy + 24, 'SAMPLE', 9, MAG, 'end', 1)]
+    for k, (lab, val) in enumerate((('AGE', '41'), ('BMI', '23.8'))):
+        y = sy + 58 + k * 32
+        res += [mono(sx + 10, y, lab, 11, MUTED, ls=1), mono(sx + sw - 10, y + 2, val, 20, FG, 'end')]
+    for k, (lab, v) in enumerate((('heart', 0.22), ('diabetes', 0.36), ('thyroid', 0.14))):
+        y = sy + 126 + k * 32
+        res.append(mono(sx + 10, y, lab, 11, MUTED))
+        res.append(f'<rect x="{sx + 10}" y="{y + 7}" width="{sw - 20}" height="6" fill="{LINE}"/>')
+        grow = a([(0, 'transform:scaleX(0)'), (6.8 + k * 0.1, 'transform:scaleX(0)'),
+                  (7.2 + k * 0.1, 'transform:scaleX(1)')])
+        res.append(f'<rect x="{sx + 10}" y="{y + 7}" width="{(sw - 20) * v:.1f}" height="6" fill="{ACC}" '
+                   f'{grow[:-1]};transform-box:fill-box;transform-origin:left"/>')
+    res.append('</g>')
+    o += res
+
+    vx, vy, n = 280, 332, 16
+    o.append(mono(vx, vy - 12, 'FEATURES', 12, MUTED, ls=2))
+    for i in range(n):
+        t = 1.4 + i * 0.05
+        op = 0.35 + 0.65 * rng.random()
+        o.append(f'<rect x="{vx + i * 18}" y="{vy}" width="16" height="16" fill="{LINE}"/>')
+        o.append(f'<rect x="{vx + i * 18}" y="{vy}" width="16" height="16" fill="{CYAN}" fill-opacity="{op:.2f}" '
+                 + a.fade([(0, 0), (t, 0), (t + 0.08, 1), (6.3, 1), (6.55, 0)]) + '/>')
+    o.append(mono(vx, 390, 'CKKS // ENCRYPT', 12, MUTED, ls=2))
+    ct = [f'<g {a.fade([(0, 0), (2.7, 0), (2.9, 1), (6.3, 1), (6.55, 0)])}>']
+    for r in range(4):
+        ct += flicker(a, rng, vx, 416 + r * 22, 28, 14, ACC)
+    ct.append('</g>')
+    o += ct
+    o.append(f'<g {a.fade([(0, 0.5), (2.6, 0.5), (2.8, 1), (3.4, 0.5), (6.5, 0.5), (6.7, 1), (7.4, 0.5)])}>'
+             + key(vx + 8, 530, GREEN) + mono(vx + 56, 535, 'sk // stays here', 13, GREEN) + '</g>')
+
+    def packet(pts, label):
+        g = [f'<g opacity="0" {a.move(pts)}>',
+             f'<rect x="-46" y="-13" width="92" height="26" fill="{PANEL}" stroke="{ACC}" stroke-width="1.5"/>']
+        g += flicker(a, rng, -38, 5, 8, 13, ACC, 2)
+        g.append(mono(0, -20, label, 10, ACC, 'middle', 2))
+        return g + ['</g>']
+
+    o += packet([(0, 420, 444, 0), (3.3, 420, 444, 0), (3.5, 420, 444, 1), (4.3, 800, 444, 1),
+                 (4.45, 800, 444, 0)], 'CIPHERTEXT')
+    o += packet([(0, 1110, 444, 0), (5.7, 1110, 444, 0), (5.85, 1110, 444, 1), (6.6, 168, 430, 1),
+                 (6.75, 168, 430, 0)], 'CIPHERTEXT')
+
+    o.append(mono(srv[0] + 18, y0 + 52, 'no key // sees only ciphertext', 12, DIM, ls=1))
+    cols = [(800, 6), (960, 7), (1110, 5)]
+    pos = [[(x, 455 + (j - (m - 1) / 2) * 34) for j in range(m)] for x, m in cols]
+    for L in range(2):
+        edges = ''.join(f'M{x0},{y0_:.1f} L{x1},{y1_:.1f} ' for x0, y0_ in pos[L] for x1, y1_ in pos[L + 1])
+        o.append(f'<path d="{edges}" stroke="{ACC}" stroke-opacity="0.13" stroke-width="1" fill="none"/>')
+        t = 4.45 + L * 0.6
+        o.append(f'<path d="{edges}" stroke="{ACC}" stroke-opacity="0.65" stroke-width="1" fill="none" opacity="0" '
+                 + a.fade([(0, 0), (t, 0), (t + 0.25, 1), (t + 0.6, 0)]) + '/>')
+    for L, col in enumerate(pos):
+        t = 4.4 + L * 0.6
+        pulse = a.fade([(0, 0), (t, 0), (t + 0.15, 0.9), (t + 0.6, 0)])
+        for x, y in col:
+            o.append(f'<circle cx="{x}" cy="{y:.1f}" r="12" fill="{BG}" stroke="{ACC}" stroke-width="1.5"/>')
+            o.append(f'<circle cx="{x}" cy="{y:.1f}" r="12" fill="{ACC}" fill-opacity="0.45" opacity="0" {pulse}/>')
+            o.append(mono(x, y + 4, rng.choice('0123456789ABCDEF'), 11, ACC, 'middle'))
+
+    steps = [('01 PHOTO', 0.0, 2.6), ('02 ENCRYPT ON PHONE', 2.6, 4.4),
+             ('03 COMPUTE ON CIPHERTEXT', 4.4, 5.8), ('04 DECRYPT ON PHONE', 5.8, LOOP)]
+    sp = []
+    for k, (s, t0, t1) in enumerate(steps):
+        stops = [(t0, f'fill:{DIM}'), (t0 + 0.01, f'fill:{ACC}')] if t0 else [(0, f'fill:{ACC}')]
+        if t1 < LOOP:
+            stops += [(t1, f'fill:{ACC}'), (t1 + 0.01, f'fill:{DIM}')]
+        sp.append(f'<tspan fill="{DIM}" {a(stops)}>{esc(s)}</tspan>')
+    sep = f'<tspan fill="{LINE}">  //  </tspan>'
+    o.append(f'<text x="{W / 2}" y="618" font-family="{MONO}" font-size="15" letter-spacing="1" '
+             f'text-anchor="middle" xml:space="preserve">{sep.join(sp)}</text>')
+    return wrap(o, ''.join(a.css))
 
 
 def main():
