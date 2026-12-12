@@ -91,9 +91,9 @@ def sq(x, y, s, fill, extra=''):
     return f'<rect x="{x - s / 2:.1f}" y="{y - s / 2:.1f}" width="{s}" height="{s}" fill="{fill}" {extra}/>'
 
 
-def left(name, tagline, chips):
+def left(name, tagline, chips, logo=None):
     tx = LX + 184
-    o = [f'<g transform="translate({LX},64) scale({160 / 32})" color="{ACC}">{LOGO}</g>',
+    o = [f'<g transform="translate({LX},64) scale({160 / 32})" color="{ACC}">{logo or LOGO}</g>',
          text(tx - 4, 166, name, 96, FG, 700),
          text(tx, 218, tagline, 26, ACC, ls=0.2)]
     rx = PX[2]
@@ -282,10 +282,50 @@ def key(x, y, col):
             f'<circle cx="{x}" cy="{y}" r="8"/><path d="M{x + 8},{y} H{x + 34} M{x + 26},{y} v7 M{x + 32},{y} v7"/></g>')
 
 
+LID = 'M2,16 L9,9 H23 L30,16 L23,23 H9 Z'
+IRIS = 'M10.8,16 A5.2,5.2 0 1 0 21.2,16 A5.2,5.2 0 1 0 10.8,16 Z M15.1,11.6 H16.9 V20.4 H15.1 Z'
+SCAN = ' '.join(f'M2,{y} H30 V{y + 1} H2 Z' for y in range(8, 26, 2))
+
+
+def live_eye(a):
+    def squint(s):
+        return f'transform:translate(0px,16px) scale(1,{s}) translate(0px,-16px)'
+
+    gaze = [(0.0, 0.0, 0.0), (2.4, 2.6, -0.6), (4.8, -2.2, 0.8), (7.2, 1.4, 1.0), (9.6, -2.8, -0.4), (12.0, 0.8, 0.5)]
+    stops = []
+    for k, (t, x, y) in enumerate(gaze):
+        nx, ny = gaze[(k + 1) % len(gaze)][1:]
+        stops += [(t, f'transform:translate({x}px,{y}px)'), (t + 2.4 - 0.6, f'transform:translate({x}px,{y}px)')]
+        stops.append((t + 2.4 - 0.001, f'transform:translate({nx}px,{ny}px)'))
+    gz =a(stops, 0, 14.4).replace('linear', 'ease-in-out')
+    blink = a([(0, squint(1)), (3.2, squint(1)), (3.35, squint(0.08)), (3.5, squint(1)),
+               (3.7, squint(1)), (3.8, squint(0.3)), (3.9, squint(1))], 0, 7.0)
+    glow = a([(0, 'opacity:0.35'), (1.6, 'opacity:1'), (3.2, 'opacity:0.35')], 0, 3.2)
+    drift = a([(0, 'transform:translate(0px,0px)'), (1.333, 'transform:translate(0px,2px)')], 0, 1.333)
+    ghost = a([(0, 'opacity:0'), (1.8, 'opacity:0'), (1.85, 'opacity:1'), (1.95, 'opacity:0.2'),
+               (2.05, 'opacity:1'), (2.3, 'opacity:0')], 0, 5.3)
+    sweep = a([(0, 'opacity:0;transform:translate(0px,0px)'), (6.0, 'opacity:0;transform:translate(0px,0px)'),
+               (6.05, 'opacity:0.7;transform:translate(0px,0px)'), (7.4, 'opacity:0.7;transform:translate(0px,32px)'),
+               (7.45, 'opacity:0;transform:translate(0px,32px)')], 0, 9.0)
+    return (f'<defs><clipPath id="lec"><path d="{LID}"/></clipPath></defs>'
+            f'<path d="M1,4 V1 H5 M27,1 H31 V5 M31,28 V31 H27 M5,31 H1 V28" fill="none" stroke="currentColor" '
+            f'stroke-width="1.4" stroke-opacity=".775"/>'
+            f'<g {blink}>'
+            f'<path d="{LID}" fill="none" stroke="currentColor" stroke-width="4" stroke-opacity=".35" {glow}/>'
+            f'<path d="{LID}" fill="none" stroke="currentColor" stroke-width="1.6"/>'
+            f'<g clip-path="url(#lec)" fill="currentColor">'
+            f'<path fill-opacity=".18" d="{SCAN}" {drift}/>'
+            f'<g {gz}><g opacity="0" {ghost}>'
+            f'<path fill-rule="evenodd" fill="{CYAN}" fill-opacity=".85" transform="translate(-1.2,0)" d="{IRIS}"/>'
+            f'<path fill-rule="evenodd" fill="{MAG}" fill-opacity=".7" transform="translate(1.2,0)" d="{IRIS}"/></g>'
+            f'<path fill-rule="evenodd" d="{IRIS}"/></g></g></g>'
+            f'<line x1="0" y1="0" x2="32" y2="0" stroke="currentColor" stroke-width=".5" opacity="0" {sweep}/>')
+
+
 def droid_banner():
     a, rng = Anim(), random.Random(9)
     o = left('Polyphemus', 'A private health app for Android',
-             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'])
+             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'], live_eye(a))
     y0, y1 = 272, 586
     dev, srv = (72, 612), (680, 1208)
     for (x0, x1), lab, col in ((dev, 'DEVICE', CYAN), (srv, 'SERVER', MUTED)):
