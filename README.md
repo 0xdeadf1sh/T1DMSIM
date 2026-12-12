@@ -1,10 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
-  <img alt="T1DMSIM" src="assets/banner-light.svg" width="100%">
-</picture>
+<img alt="T1DMSIM" src="assets/banner.svg" width="100%">
 
 **A seed-driven Type 1 Diabetes patient simulator that generates synthetic CGM data for pretraining glucose forecasting models.**
 
