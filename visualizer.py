@@ -24,32 +24,32 @@ DISPLAY_START_DOW = (SIMULATION_START_DAY_OF_WEEK + WARMUP_DAYS) % 7
 
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 6
-NIGHT_OVERLAY_RGBA = (4, 26, 22, 50)
+NIGHT_OVERLAY_RGBA = (2, 8, 8, 70)
 
 DEFAULT_ZOOM_HOURS = 6.0
 
 SCREENSHOT_TOAST_SECONDS = 3.0
 SCREENSHOT_TOAST_FADE = 0.7
 
-BG_COLOR        = (3, 6, 5)
-PANEL_COLOR     = (6, 12, 11)
-GRID_COLOR      = (18, 46, 30)
-GRID_COLOR_MAJOR= (34, 84, 52)
-TEXT_COLOR       = (170, 230, 180)
-TEXT_DIM         = (78, 128, 92)
-TEXT_BRIGHT      = (215, 255, 200)
-ACCENT           = (170, 255, 60)
+BG_COLOR        = (10, 20, 19)
+PANEL_COLOR     = (4, 11, 10)
+GRID_COLOR      = (31, 53, 50)
+GRID_COLOR_MAJOR= (50, 86, 81)
+TEXT_COLOR       = (201, 209, 217)
+TEXT_DIM         = (110, 118, 129)
+TEXT_BRIGHT      = (230, 237, 243)
+ACCENT           = (45, 212, 191)
 
-COLOR_BG_TRACE   = (170, 255, 60)
-COLOR_BG_OBS     = (170, 255, 60)
-COLOR_CARB       = (255, 150, 20)
-COLOR_INSULIN    = (40, 210, 255)
-COLOR_IS         = (200, 100, 255)
-COLOR_CONSISTENCY = (255, 55, 130)
-COLOR_DELTA      = (90, 255, 220)
+COLOR_BG_TRACE   = (45, 212, 191)
+COLOR_BG_OBS     = (45, 212, 191)
+COLOR_CARB       = (240, 136, 62)
+COLOR_INSULIN    = (88, 166, 255)
+COLOR_IS         = (167, 139, 250)
+COLOR_CONSISTENCY = (219, 97, 162)
+COLOR_DELTA      = (227, 179, 65)
 
 COLOR_LOW        = (180, 40, 40, 25)
-COLOR_IN_RANGE   = (40, 120, 40, 15)
+COLOR_IN_RANGE   = (45, 212, 191, 14)
 COLOR_HIGH       = (180, 140, 20, 20)
 COLOR_VERY_HIGH  = (180, 40, 40, 20)
 
@@ -579,7 +579,7 @@ class Visualizer:
 
         self.hovered_step = step
 
-        pygame.draw.line(self.buffer, (60, 120, 70), (mx, chart.y), (mx, chart.y + chart.height), 1)
+        pygame.draw.line(self.buffer, GRID_COLOR_MAJOR, (mx, chart.y), (mx, chart.y + chart.height), 1)
 
         tooltip_lines = [format_day_time(step)]
         for i, curve_def in enumerate(CURVES):

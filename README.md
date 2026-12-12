@@ -20,7 +20,7 @@
 <div align="center">
   <a href="assets/hero.mp4"><img alt="Visualizer: two simulated days unfolding for seed 42" src="assets/hero.gif" width="100%"></a>
   <br>
-  <sub>Seed 42, an AID patient, 48 h. Green: CGM reading. Orange: logged carbs. Blue: logged insulin. Dim lines: the true amounts behind each log. Red dots: readings below 70 mg/dL.</sub>
+  <sub>Seed 42, an AID patient, 48 h. Teal: CGM reading. Orange: logged carbs. Blue: logged insulin. Dim lines: the true amounts behind each log. Red dots: readings below 70 mg/dL.</sub>
 </div>
 
 
