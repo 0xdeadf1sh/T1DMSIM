@@ -1,6 +1,6 @@
 <div align="center">
 
-<img alt="T1DMSIM" src="assets/banner.svg" width="100%">
+<img alt="polyphemus-sim" src="assets/banner.svg" width="100%">
 
 **A seed-driven Type 1 Diabetes patient simulator that generates synthetic CGM data for pretraining glucose forecasting models.**
 
@@ -31,7 +31,7 @@
 - **Logs differ from truth.** Exported carbs and insulin are what the patient logged; the `*_true` channels are what glucose runs on.
 - **Three therapies.** MDI, sensor-augmented pump, and AID with a predictive temp-basal controller.
 - **Fitted to real cohorts.** Behaviour constants tagged `[FIT]` are fitted to per-subject MetaboNet metrics by modality.
-- **Built for training.** `cache_simulator.py` writes compressed trajectory pools with counterfactual dose arms for T1DMAI.
+- **Built for training.** `cache_simulator.py` writes compressed trajectory pools with counterfactual dose arms for polyphemus-ai.
 
 
 ## Quick start
@@ -39,8 +39,8 @@
 Python 3.10+.
 
 ```bash
-git clone https://github.com/0xdeadf1sh/T1DMSIM.git
-cd T1DMSIM
+git clone https://github.com/0xdeadf1sh/polyphemus-sim.git
+cd polyphemus-sim
 pip install numpy numba pygame pytest
 python visualizer.py --seed 7 --hours 48
 ```
@@ -85,7 +85,7 @@ The CGM reads interstitial glucose with AR(1) noise. Exported BG is clamped to 1
 
 ### Trajectory cache
 
-The cache feeds T1DMAI and needs `blosc2`. Its format is [T1DMCOMMON `SPEC/cache.md`](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/cache.md).
+The cache feeds polyphemus-ai and needs `blosc2`. Its format is [polyphemus-common `SPEC/cache.md`](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/cache.md).
 
 ```bash
 python cache_simulator.py --out-dir simulator_cache --pool-size 50000
@@ -119,19 +119,19 @@ python -m pytest tests/
 
 ## Related projects
 
-- [T1DMAI](https://github.com/0xdeadf1sh/T1DMAI): trains and exports the forecasting model on this simulator's output.
-- [Polyphemus](https://github.com/0xdeadf1sh/Polyphemus): Android app that runs the model on a live CGM feed.
-- [T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON): specifications shared across the suite.
+- [polyphemus-ai](https://github.com/0xdeadf1sh/polyphemus-ai): trains and exports the forecasting model on this simulator's output.
+- [polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android): Polyphemus, the Android app that runs the model on a live CGM feed.
+- [polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common): specifications shared across the suite.
 
 
 ## Citation
 
 ```bibtex
-@software{t1dmsim2026,
+@software{polyphemussim2026,
   author = {0xdeadf1sh},
-  title  = {{T1DMSIM}: A Behavioural Type 1 Diabetes Patient Simulator on the {UVA/Padova} Model},
+  title  = {{polyphemus-sim}: A Behavioural Type 1 Diabetes Patient Simulator on the {UVA/Padova} Model},
   year   = {2026},
-  url    = {https://github.com/0xdeadf1sh/T1DMSIM}
+  url    = {https://github.com/0xdeadf1sh/polyphemus-sim}
 }
 ```
 

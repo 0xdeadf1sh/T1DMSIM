@@ -1,4 +1,4 @@
-"""Compatibility test for the flat top-level meta.json keys the T1DMAI loader reads."""
+"""Compatibility test for the flat top-level meta.json keys the polyphemus-ai loader reads."""
 
 import json
 import os

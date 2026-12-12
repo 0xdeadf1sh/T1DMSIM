@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cache_simulator as cs  # noqa: E402
 
 
-# Every normalized SIGNAL channel T1DMAI reads; a subset is accepted silently, unscaled.
+# Every normalized SIGNAL channel polyphemus-ai reads; a subset is accepted silently, unscaled.
 NORM_KEYS = ("bg_absolute", "carb_intake", "insulin_combined")
 
 
@@ -68,7 +68,7 @@ def test_norm_stats_file_schema(built_cache):
     assert os.path.exists(path), "normalization_stats.json must be emitted"
     with open(path) as f:
         stats = json.load(f)
-    assert set(stats.keys()) == set(NORM_KEYS), "exactly the 3 T1DMAI channels"
+    assert set(stats.keys()) == set(NORM_KEYS), "exactly the 3 polyphemus-ai channels"
     for name in NORM_KEYS:
         mean, std = stats[name]["mean"], stats[name]["std"]
         assert np.isfinite(mean) and np.isfinite(std)

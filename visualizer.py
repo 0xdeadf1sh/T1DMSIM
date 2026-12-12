@@ -154,7 +154,7 @@ class Visualizer:
             (self.win_w, self.win_h),
             pygame.RESIZABLE | pygame.DOUBLEBUF
         )
-        pygame.display.set_caption("T1DM Simulator")
+        pygame.display.set_caption("polyphemus-sim")
 
         # The WM maximize respects panels; its VIDEORESIZE resyncs the buffer. No-op without _sdl2.
         try:
@@ -267,7 +267,7 @@ class Visualizer:
 
         x = self._s(12)
         y = self._s(12)
-        draw_text(self.buffer, self.font_lg, "T1DM Simulator", x, y, ACCENT)
+        draw_text(self.buffer, self.font_lg, "polyphemus-sim", x, y, ACCENT)
         y += self.font_lg.get_linesize() + self._s(6)
 
         draw_text(self.buffer, self.font_md, f"Seed: {self.seed}", x, y, ACCENT)
@@ -786,7 +786,7 @@ class Visualizer:
                         self.pixels_per_step = max(0.1, self.pixels_per_step / 1.3)
 
                     elif event.key == pygame.K_s:
-                        fname = f"t1dm_seed{self.seed}_{int(time.time())}.png"
+                        fname = f"polyphemus-sim_seed{self.seed}_{int(time.time())}.png"
                         path = os.path.abspath(fname)
                         # Render without the toast; convert(24) drops alpha so the PNG is opaque.
                         self.screenshot_msg = None
@@ -845,7 +845,7 @@ if __name__ == '__main__':
             )
         return v
 
-    parser = argparse.ArgumentParser(description='T1DM Simulator Visualizer')
+    parser = argparse.ArgumentParser(description='polyphemus-sim visualizer')
     parser.add_argument('--seed', type=_nonneg_int, default=42, help='Initial seed (>= 0)')
     parser.add_argument('--bg', type=_bg_float, default=None,
                         help=f'Initial blood glucose ({BG_CLAMP_MIN}-{BG_CLAMP_MAX} mg/dL)')

@@ -135,16 +135,16 @@ BG_HIGH = 180.0
 BG_VERY_HIGH = 250.0
 
 
-# Normalization stats the T1DMAI model reads; self-contained, no T1DMAI import.
+# Normalization stats the polyphemus-ai model reads; self-contained, no polyphemus-ai import.
 
-# Model risk space, f(40) = -sqrt(10), f(400) = +sqrt(10), mirrors T1DMAI/utils; f(1) = -12.31.
+# Model risk space, f(40) = -sqrt(10), f(400) = +sqrt(10), f(1) = -12.31; polyphemus-ai/utils.
 NORM_BG_RISK_SCALE = 2.2211457449985317
 NORM_BG_RISK_POWER = 1.084
 NORM_BG_RISK_OFFSET = 5.540076976170212
 
 NORM_STATS_FILE = 'normalization_stats.json'
 
-# Every signal channel T1DMAI normalizes; _norm_forward gives the space each is fit in.
+# Every signal channel polyphemus-ai normalizes; _norm_forward gives the space each is fit in.
 NORM_CHANNEL_SOURCES: dict[str, str] = {
     'bg_observed': 'bg_absolute',
     'total_carb': 'carb_intake',
@@ -158,7 +158,7 @@ NORM_EVENT_Z_MAX = 12.0
 
 
 def _norm_bg_risk(bg: np.ndarray) -> np.ndarray:
-    """Kovatchev risk transform of raw mg/dL ``bg``, as ``T1DMAI/utils.kovatchev_f_np``.
+    """Kovatchev risk transform of raw mg/dL ``bg``, as ``polyphemus-ai/utils.kovatchev_f_np``.
     Clips to ``[BG_CLAMP_MIN, BG_CLAMP_MAX]``; output in ``[-12.31, +3.16]``, float64."""
     g = np.clip(np.asarray(bg, dtype=np.float64), BG_CLAMP_MIN, BG_CLAMP_MAX)
     return NORM_BG_RISK_SCALE * (np.log(g) ** NORM_BG_RISK_POWER - NORM_BG_RISK_OFFSET)
@@ -166,7 +166,8 @@ def _norm_bg_risk(bg: np.ndarray) -> np.ndarray:
 
 def _norm_forward(cache_name: str, block: np.ndarray) -> np.ndarray:
     """Forward transform for the normalization-stats fit of ``cache_name``, as a flat float64 array.
-    ``bg_observed`` -> Kovatchev risk; others -> ``log1p(max(x, 0))``, as T1DMAI/normalization."""
+    ``bg_observed`` -> Kovatchev risk; others -> ``log1p(max(x, 0))``.
+    Mirrors polyphemus-ai/normalization."""
     v = np.asarray(block, dtype=np.float64).reshape(-1)
     if cache_name.removeprefix('tail_') == 'bg_observed':
         return _norm_bg_risk(v)
@@ -191,7 +192,7 @@ def _split_norm_acc(
 def _finalize_norm_stats(
     norm_acc: dict[str, dict[str, float]],
 ) -> dict[str, dict[str, float]]:
-    """Reduce the power-sum accumulators to the T1DMAI ``{name: {mean, std}}`` contract.
+    """Reduce the power-sum accumulators to the polyphemus-ai ``{name: {mean, std}}`` contract.
     Sample std (n - 1); a point-dose channel's is floored to put its max at NORM_EVENT_Z_MAX."""
     stats: dict[str, dict[str, float]] = {}
     for name, a in norm_acc.items():
@@ -201,14 +202,14 @@ def _finalize_norm_stats(
         std = float(np.sqrt(max(m2, 0.0) / max(n - 1, 1)))
         if name in NORM_EVENT_DOSES:
             std = max(std, (a['max'] - mean) / NORM_EVENT_Z_MAX)
-        # A zero std is an ABSENT channel, and T1DMAI refuses such a stats file.
+        # A zero std is an ABSENT channel, and polyphemus-ai refuses such a stats file.
         if not (std > 0.0):
             raise ValueError(
                 f"normalization channel {name!r} fitted std={std!r} over n={n} "
                 f"values: the built window contains no variation in it at all. "
                 f"A sparse channel needs a pool long enough to hold its events "
-                f"-- raise --context-steps or --pool-size. T1DMAI rejects a stats "
-                f"file with a non-positive std, so this cache would not load."
+                f"-- raise --context-steps or --pool-size. polyphemus-ai rejects a "
+                f"stats file with a non-positive std, so this cache would not load."
             )
         stats[name] = {'mean': float(mean), 'std': std}
     return stats
@@ -810,7 +811,7 @@ def _finalize_report(
     return {
         'schema': 'dataset-report-v1',
         'params': params,
-        # Flat root keys T1DMAI's T1DMDataset loader hard-requires; they mirror 'params'.
+        # Flat root keys polyphemus-ai's PolyphemusDataset loader requires; they mirror 'params'.
         'pool_size': params['pool_size'],
         'n_timesteps': params['n_timesteps'],
         'sim_hours': params['sim_hours'],
@@ -1325,7 +1326,7 @@ def _print_class_ratios(report: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description='Pre-generate a compressed pool of T1DMSIM trajectories + a DATASET.md report.',
+        description='Pre-generate a compressed pool of polyphemus-sim trajectories + DATASET.md.',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument('--out-dir', type=str, default='simulator_cache',

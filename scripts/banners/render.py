@@ -157,7 +157,7 @@ def wrap(body):
 
 
 def sim_banner():
-    o = left('T1DMSIM', 'T1DM SUITE / SIMULATOR', 'Synthetic T1D patients on the UVA/Padova model',
+    o = left('polyphemus-sim', 'POLYPHEMUS SUITE / SIMULATOR', 'Synthetic T1D patients on the UVA/Padova model',
              ['SEED-DRIVEN', 'MDI | SAP | AID', '5-MIN GRID'])
     o += frame('SEED 42 | 24 H | 6 PATIENTS', 'MG/DL')
     n = 288
@@ -195,7 +195,7 @@ def fan(seg, ctx, hor, rng):
 
 
 def ai_banner():
-    o = left('T1DMAI', 'T1DM SUITE / MODELS', 'Blood glucose forecasting benchmark and model zoo',
+    o = left('polyphemus-ai', 'POLYPHEMUS SUITE / MODELS', 'Blood glucose forecasting benchmark and model zoo',
              ['QUANTILE FAN', '2 H HORIZON', 'EXECUTORCH'])
     o += frame('CONTEXT 6 H | HORIZON 2 H', 'MG/DL')
     seg = DATA['7']['bg'][140:140 + 96]
@@ -226,7 +226,7 @@ def ai_banner():
 
 
 def droid_banner():
-    o = left('Polyphemus', 'T1DM SUITE / ANDROID', 'Private health records with encrypted analysis',
+    o = left('Polyphemus', 'POLYPHEMUS SUITE / ANDROID', 'Private health records with encrypted analysis',
              ['ON-DEVICE RECORDS', 'CKKS ANALYSIS', 'CGM FORECASTS'])
     o += frame('RECORDS | SYNTHETIC', 'ON DEVICE')
     x0, y0, x1, y1 = PX[0], PX[1] + HEAD, PX[2], PX[3] - 48
