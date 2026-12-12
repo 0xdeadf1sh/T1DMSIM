@@ -57,11 +57,7 @@ print(sim.get_patient_summary())
 
 ## Architecture
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/architecture-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/architecture.png">
-  <img alt="Architecture diagram" src="screenshots/architecture.png">
-</picture>
+<img alt="Architecture diagram" src="screenshots/architecture.png">
 
 A seed fixes the patient. A day planner turns the patient's skills into events, which drive UVA/Padova. Dotted arrows are feedback: the patient and the AID controller act on the CGM, not on true BG, and sustained highs raise insulin resistance. Source: `screenshots/architecture.tex`.
 

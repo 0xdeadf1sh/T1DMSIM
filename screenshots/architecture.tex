@@ -1,27 +1,24 @@
-% Architecture diagram. Build: pdflatex architecture.tex; pdflatex "\def\dark{}\input{architecture}".
+% Architecture diagram in the banner's palette. Build: pdflatex architecture.tex; pdftoppm -png -r 150.
 \documentclass[tikz,border=12pt]{standalone}
 \usepackage[T1]{fontenc}
+\usepackage{charter}
 \usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
 
-\ifdefined\dark
-  \definecolor{bg}{HTML}{0D1017}\definecolor{fg}{HTML}{FFFFFF}\definecolor{muted}{HTML}{FFFFFF}
-  \definecolor{cSeed}{HTML}{22252D}\definecolor{cPatient}{HTML}{22223A}\definecolor{cPlan}{HTML}{1C1E25}
-  \definecolor{cCarb}{HTML}{332A22}\definecolor{cIns}{HTML}{1F3338}\definecolor{cRes}{HTML}{34362A}
-  \definecolor{cEgp}{HTML}{2A2333}\definecolor{cCore}{HTML}{262A32}\definecolor{cBg}{HTML}{2E2128}
-\else
-  \definecolor{bg}{HTML}{FFFFFF}\definecolor{fg}{HTML}{222222}\definecolor{muted}{HTML}{666666}
-  \definecolor{cSeed}{HTML}{F0F0F0}\definecolor{cPatient}{HTML}{F0F0FC}\definecolor{cPlan}{HTML}{F4F4F4}
-  \definecolor{cCarb}{HTML}{FFF0E0}\definecolor{cIns}{HTML}{E0F4FC}\definecolor{cRes}{HTML}{FFFCD4}
-  \definecolor{cEgp}{HTML}{F0E0F0}\definecolor{cCore}{HTML}{E8E8E8}\definecolor{cBg}{HTML}{FFE8EA}
-\fi
+\definecolor{bg}{HTML}{0A1413}\definecolor{fg}{HTML}{E6EDF3}\definecolor{muted}{HTML}{9198A1}
+\definecolor{acc}{HTML}{2DD4BF}\definecolor{line}{HTML}{1F3532}\definecolor{soft}{HTML}{C9D1D9}
+\definecolor{carbc}{HTML}{F0883E}\definecolor{insc}{HTML}{58A6FF}\definecolor{resc}{HTML}{E3B341}
+\definecolor{egpc}{HTML}{A78BFA}\definecolor{bgc}{HTML}{DB61A2}
+\colorlet{cSeed}{acc!10!bg}\colorlet{cPatient}{acc!10!bg}\colorlet{cPlan}{line!60!bg}
+\colorlet{cCarb}{carbc!14!bg}\colorlet{cIns}{insc!14!bg}\colorlet{cRes}{resc!14!bg}
+\colorlet{cEgp}{egpc!14!bg}\colorlet{cCore}{acc!18!bg}\colorlet{cBg}{bgc!14!bg}
 
 \begin{document}
 \begin{tikzpicture}[
-  font=\large, text=fg, draw=fg, line width=0.9pt,
-  box/.style={draw=fg, rectangle, align=center, inner sep=7pt, minimum height=1.1cm},
-  arr/.style={-{Stealth[length=7pt]}, draw=fg},
-  mod/.style={-{Stealth[length=7pt]}, draw=fg, dashed},
-  fb/.style={-{Stealth[length=7pt]}, draw=fg, dotted, line width=1pt},
+  font=\large, text=fg, draw=soft, line width=0.9pt,
+  box/.style={draw=line!60!soft, rectangle, align=center, inner sep=7pt, minimum height=1.1cm},
+  arr/.style={-{Stealth[length=7pt]}, draw=soft},
+  mod/.style={-{Stealth[length=7pt]}, draw=soft, dashed},
+  fb/.style={-{Stealth[length=7pt]}, draw=acc, dotted, line width=1pt},
   badge/.style={fill=bg, inner sep=1pt, font=\Large\bfseries},
   lab/.style={fill=bg, inner sep=2pt, font=\normalsize},
 ]
@@ -48,16 +45,16 @@
 \node[box, fill=cEgp, minimum width=4.6cm] (egp) at (6.4,-12) {\textbf{Liver output}\\[1pt]
   \normalsize dawn, night dip\\ \normalsize meal rebound, alcohol};
 
-\node[box, fill=cCore, minimum width=13.5cm, line width=1.6pt] (glu) at (0.3,-15) {\textbf{Glucose}\\[2pt]
+\node[box, fill=cCore, draw=acc, minimum width=13.5cm, line width=1.6pt] (glu) at (0.3,-15) {\textbf{Glucose}\\[2pt]
   \normalsize plasma Gp, tissue Gt; uptake (Vm0 + Vmx X / R) Gt / (Km0 + Gt)};
 \node[box, fill=cCore, minimum width=6.5cm] (isf) at (0.3,-17.5) {\textbf{Interstitial glucose}\\[1pt]
   \normalsize lag 1/ksc};
 
 \begin{scope}[on background layer]
-  \node[draw=muted, rounded corners=6pt, line width=1.2pt, inner sep=10pt,
+  \node[draw=acc, dashed, line width=1.2pt, inner sep=10pt,
         fit=(gut)(ikin)(res)(egp)(glu)(isf)] (core) {};
 \end{scope}
-\node[rotate=90, font=\Large\bfseries, text=muted, fill=bg, inner sep=3pt]
+\node[rotate=90, font=\Large\bfseries, text=acc, fill=bg, inner sep=3pt]
   at ($(core.south west)!0.3!(core.north west)$) {UVA/PADOVA CORE};
 
 \node[box, fill=cBg, minimum width=5.2cm] (bgn) at (-4.2,-20.5) {\textbf{Blood glucose}\\[1pt] \normalsize Gp / Vg};
