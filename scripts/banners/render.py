@@ -91,13 +91,16 @@ def sq(x, y, s, fill, extra=''):
     return f'<rect x="{x - s / 2:.1f}" y="{y - s / 2:.1f}" width="{s}" height="{s}" fill="{fill}" {extra}/>'
 
 
-def left(name, tagline, chips, logo=None):
+def left(name, tagline, chips, logo=None, big=False):
     tx = LX + 184
     o = [f'<g transform="translate({LX},64) scale({160 / 32})" color="{ACC}">{logo or LOGO}</g>',
          text(tx - 4, 166, name, 96, FG, 700),
          text(tx, 218, tagline, 26, ACC, ls=0.2)]
     rx = PX[2]
     for i, c in enumerate(chips):
+        if big:
+            o.append(text(rx, 128 + i * 50, c, 26, SOFT, anchor='end', ls=3))
+            continue
         y = 104 + i * 52
         o.append(text(rx, y, c, 18, SOFT, anchor='end', ls=2.5))
         o.append(f'<line x1="{rx - 40}" y1="{y + 14}" x2="{rx}" y2="{y + 14}" stroke="{ACC}" stroke-width="2"/>')
@@ -325,7 +328,7 @@ def live_eye(a):
 def droid_banner():
     a, rng = Anim(), random.Random(9)
     o = left('Polyphemus', 'A private health app for Android',
-             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'], live_eye(a))
+             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'], live_eye(a), big=True)
     y0, y1 = 272, 586
     dev, srv = (72, 612), (680, 1208)
     for (x0, x1), lab, col in ((dev, 'DEVICE', CYAN), (srv, 'SERVER', MUTED)):
