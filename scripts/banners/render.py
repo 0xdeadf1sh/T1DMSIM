@@ -163,8 +163,9 @@ def sim_banner():
     o += ax.target()
     t0, t1 = 0.3, 6.8
     top, bot = PX[1] + HEAD + 1, PX[3] - 1
-    o.append(f'<defs><clipPath id="sweep"><rect x="{ax.x0 - 4}" y="{top}" width="{ax.x1 - ax.x0 + 8}" '
-             f'height="{bot - top}" {a.reveal(t0, t1, P)}/></clipPath></defs>')
+    lo, hi_x = ax.x0 - 8, ax.x1 + 4
+    o.append(f'<defs><clipPath id="sweep"><rect x="{lo}" y="{top}" width="{hi_x - lo}" '
+             f'height="{bot - top}" {a.slide(hi_x - ax.x0, t0, t1, P)}/></clipPath></defs>')
     o.append(f'<g clip-path="url(#sweep)"><g {a.fade([(0, 1), (8.4, 1), (8.9, 0)], 0, P)}>')
     for s in ('7', '11', '23', '5', '101'):
         o.append(poly([(ax.x(i), ax.y(v)) for i, v in enumerate(DATA[s]['bg'][:n])], DIM, 1.4,
@@ -221,7 +222,7 @@ def ai_banner():
     bands = ((1.645, 0.16, '90%'), (1.2816, 0.22, '80%'), (0.6745, 0.34, '50%'))
     nx, out = ax.x(ctx - 1), 7.4
     o.append(f'<defs><clipPath id="fanclip"><rect x="{nx}" y="{PX[1] + HEAD}" width="{ax.x1 - nx + 2}" '
-             f'height="{PX[3] - PX[1] - HEAD}" {a.reveal(2.5, 4.2, P)}/></clipPath></defs>')
+             f'height="{PX[3] - PX[1] - HEAD}" {a.slide(ax.x1 - nx + 2, 2.5, 4.2, P)}/></clipPath></defs>')
     o.append(f'<g clip-path="url(#fanclip)"><g {a.fade([(0, 1), (out, 1), (out + 0.3, 0)], 0, P)}>')
     for z, op, _ in bands:
         up = [(x, ax.y(m + z * s)) for x, m, s in zip(xs, meds, sigs)]
@@ -287,10 +288,9 @@ class Anim:
     def move(self, pts, period=LOOP):
         return self([(t, f'opacity:{o};transform:translate({x:.1f}px,{y:.1f}px)') for t, x, y, o in pts], 0, period)
 
-    def reveal(self, t0, t1, period, axis='X'):
-        return self([(0, f'transform:scale{axis}(0)'), (t0, f'transform:scale{axis}(0)'),
-                     (t1, f'transform:scale{axis}(1)')], 0, period,
-                    ';transform-box:fill-box;transform-origin:left')
+    def slide(self, d, t0, t1, period):
+        hidden = f'transform:translate({-d:.1f}px,0px)'
+        return self([(0, hidden), (t0, hidden), (t1, 'transform:translate(0px,0px)')], 0, period)
 
 
 def breathe(a):
