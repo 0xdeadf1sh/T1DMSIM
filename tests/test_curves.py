@@ -99,7 +99,7 @@ class TestBasalCurve:
 
 
 class TestSpecCurveTable:
-    """SPEC/invariants.md §5 pins these numbers; T1DMDROID's golden vectors derive from them."""
+    """SPEC/invariants.md §5 pins these numbers; Polyphemus's golden vectors derive from them."""
 
     def test_gi_gamma_params(self):
         from simulator import gi_gamma_params

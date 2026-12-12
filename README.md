@@ -120,7 +120,7 @@ python -m pytest tests/
 ## Related projects
 
 - [T1DMAI](https://github.com/0xdeadf1sh/T1DMAI): trains and exports the forecasting model on this simulator's output.
-- [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID): Android app that runs the model on a live CGM feed.
+- [Polyphemus](https://github.com/0xdeadf1sh/Polyphemus): Android app that runs the model on a live CGM feed.
 - [T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON): specifications shared across the suite.
 
 

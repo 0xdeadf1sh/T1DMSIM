@@ -128,7 +128,7 @@ def build(subjects: list) -> dict:
 
 
 def read_t1dmbak(path: str) -> tuple[Trace, str]:
-    """A T1DMDROID backup as one subject: latest revision per record, tombstones dropped."""
+    """A Polyphemus backup as one subject: latest revision per record, tombstones dropped."""
     latest: dict = {}
     tomb: set = set()
     samples: dict = {}
@@ -195,7 +195,7 @@ def main() -> None:
                     default=os.path.join(root, "scratch", "metabonet_subjects.json"),
                     help="per-subject MetaboNet metrics, reused when present; '' to disable")
     ap.add_argument("--extra-t1dmbak", action="append", default=[],
-                    help="add a T1DMDROID backup as a subject; never write the result to diff/")
+                    help="add a Polyphemus backup as a subject; never write the result to diff/")
     a = ap.parse_args()
     if a.extra_t1dmbak and os.path.abspath(a.out).startswith(os.path.abspath(
             os.path.dirname(__file__))):
@@ -206,11 +206,11 @@ def main() -> None:
     for path in a.extra_t1dmbak:
         tr, group = read_t1dmbak(path)
         m = metrics(tr)
-        m.update(src="T1DMDROID backup", group=group)
+        m.update(src="Polyphemus backup", group=group)
         subjects.append(m)
     targets = build(subjects)
     if a.extra_t1dmbak:
-        targets["source"] += f" + {len(a.extra_t1dmbak)} T1DMDROID backup(s)"
+        targets["source"] += f" + {len(a.extra_t1dmbak)} Polyphemus backup(s)"
     with open(a.out, "w") as f:
         json.dump(targets, f, indent=1)
     print("wrote", a.out, targets["n"], file=sys.stderr)
