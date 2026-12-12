@@ -3,7 +3,7 @@
 A seed-driven generator of synthetic Type 1 Diabetes CGM data. It models what a patient eats, doses and corrects, and runs that behaviour through the UVA/Padova glucose-insulin model. Built to pretrain blood glucose forecasting models.
 
 > [!CAUTION]
-> **Research and educational use only.** This is a synthetic-data generator, not a medical device, and it is not clinically validated. Its output is artificial and **must not** be used for medical, diagnostic or treatment decisions, to calculate or adjust insulin doses, or to guide diabetes management. For medical advice, consult a qualified healthcare professional. Provided "as is", without warranty of any kind; the authors accept no liability for any use.
+> Research use only: not a medical device, not clinically validated, and never to be used for treatment or insulin-dosing decisions.
 
 ![Visualizer](screenshots/t1dm_seed42_36h.png)
 
