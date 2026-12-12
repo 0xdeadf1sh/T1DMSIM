@@ -811,7 +811,7 @@ def _finalize_report(
     return {
         'schema': 'dataset-report-v1',
         'params': params,
-        # Flat root keys polyphemus-ai's PolyphemusDataset loader requires; they mirror 'params'.
+        # Flat root keys polyphemus-ai's T1DMAIDataset loader requires; they mirror 'params'.
         'pool_size': params['pool_size'],
         'n_timesteps': params['n_timesteps'],
         'sim_hours': params['sim_hours'],
