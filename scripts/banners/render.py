@@ -97,12 +97,11 @@ def sq(x, y, s, fill, extra=''):
     return f'<rect x="{x - s / 2:.1f}" y="{y - s / 2:.1f}" width="{s}" height="{s}" fill="{fill}" {extra}/>'
 
 
-def left(name, kicker, tagline, chips):
+def left(name, tagline, chips):
     tx = LX + 184
     o = [f'<g transform="translate({LX},64) scale({160 / 32})" color="{ACC}">{LOGO}</g>',
-         text(tx, 100, kicker, 20, ACC, 700, ls=4),
-         text(tx - 4, 190, name, 96, FG, 700),
-         text(tx, 240, tagline, 26, MUTED, ls=0.2)]
+         text(tx - 4, 166, name, 96, FG, 700),
+         text(tx, 218, tagline, 26, ACC, ls=0.2)]
     rx = PX[2]
     for i, c in enumerate(chips):
         y = 104 + i * 52
@@ -157,7 +156,7 @@ def wrap(body):
 
 
 def sim_banner():
-    o = left('polyphemus-sim', 'POLYPHEMUS SUITE / SIMULATOR', 'Synthetic T1D patients on the UVA/Padova model',
+    o = left('polyphemus-sim', 'T1D patients on the UVA/Padova model',
              ['SEED-DRIVEN', 'MDI | SAP | AID', '5-MIN GRID'])
     o += frame('SEED 42 | 24 H | 6 PATIENTS', 'MG/DL')
     n = 288
@@ -195,7 +194,7 @@ def fan(seg, ctx, hor, rng):
 
 
 def ai_banner():
-    o = left('polyphemus-ai', 'POLYPHEMUS SUITE / MODELS', 'Blood glucose forecasting benchmark and model zoo',
+    o = left('polyphemus-ai','Blood glucose forecasting benchmark and model zoo',
              ['QUANTILE FAN', '2 H HORIZON', 'EXECUTORCH'])
     o += frame('CONTEXT 6 H | HORIZON 2 H', 'MG/DL')
     seg = DATA['7']['bg'][140:140 + 96]
@@ -226,9 +225,9 @@ def ai_banner():
 
 
 def droid_banner():
-    o = left('Polyphemus', 'POLYPHEMUS SUITE / ANDROID', 'Private health records with encrypted analysis',
-             ['ON-DEVICE RECORDS', 'CKKS ANALYSIS', 'CGM FORECASTS'])
-    o += frame('RECORDS | SYNTHETIC', 'ON DEVICE')
+    o = left('Polyphemus', 'A private health app for Android',
+             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'])
+    o += frame('RECORDS', 'ON DEVICE')
     x0, y0, x1, y1 = PX[0], PX[1] + HEAD, PX[2], PX[3] - 48
     cols, rows = 3, 2
     cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
@@ -266,7 +265,7 @@ def droid_banner():
         o.append(poly(pts, col, 2.2))
         o.append(sq(pts[-1][0], pts[-1][1], 7, col))
     o.append(text(PX[0] + 20, PX[3] - 18, 'ANALYZE', 14, ACC, 700, ls=2))
-    o.append(spans(['photo', 'features', 'CKKS encrypt', 'server', 'decrypt on phone'], '   ->   ',
+    o.append(spans(['photo', 'encrypt on phone', 'server computes on ciphertext', 'decrypt on phone'], '   ->   ',
                    PX[0] + 124, PX[3] - 18, 17, SOFT))
     return wrap(o)
 
