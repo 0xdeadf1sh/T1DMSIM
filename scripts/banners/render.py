@@ -91,19 +91,14 @@ def sq(x, y, s, fill, extra=''):
     return f'<rect x="{x - s / 2:.1f}" y="{y - s / 2:.1f}" width="{s}" height="{s}" fill="{fill}" {extra}/>'
 
 
-def left(name, tagline, chips, logo=None, big=False):
+def left(name, tagline, chips, logo, size):
     tx = LX + 184
-    o = [f'<g transform="translate({LX},64) scale({160 / 32})" color="{ACC}">{logo or LOGO}</g>',
+    o = [f'<g transform="translate({LX},64) scale({160 / 32})" color="{ACC}">{logo}</g>',
          text(tx - 4, 166, name, 96, FG, 700),
          text(tx, 218, tagline, 26, ACC, ls=0.2)]
-    rx = PX[2]
+    y0, step = (128, 50) if len(chips) == 2 else (112, 44)
     for i, c in enumerate(chips):
-        if big:
-            o.append(text(rx, 128 + i * 50, c, 26, SOFT, anchor='end', ls=3))
-            continue
-        y = 104 + i * 52
-        o.append(text(rx, y, c, 18, SOFT, anchor='end', ls=2.5))
-        o.append(f'<line x1="{rx - 40}" y1="{y + 14}" x2="{rx}" y2="{y + 14}" stroke="{ACC}" stroke-width="2"/>')
+        o.append(text(PX[2], y0 + i * step, c, size, SOFT, anchor='end', ls=3))
     return o
 
 
@@ -153,14 +148,24 @@ def wrap(body, css=''):
             f'<g font-family="{FONT}">\n' + '\n'.join(body) + '\n</g>\n</svg>\n')
 
 
+def appear(a, t, out, period):
+    return a.fade([(0, 0), (t, 0), (t + 0.05, 1), (out, 1), (out + 0.3, 0)], 0, period)
+
+
 def sim_banner():
+    a, P = Anim(), 9.0
     o = left('polyphemus-sim', 'T1D patients on the UVA/Padova model',
-             ['SEED-DRIVEN', 'MDI | SAP | AID', '5-MIN GRID'])
-    o += frame('SEED 42 | 24 H | 6 PATIENTS', 'MG/DL')
+             ['SEED-DRIVEN', 'MDI // SAP // AID', '5-MIN GRID'], live_cube(a), 22)
+    o += frame('SEED 42 // 24 H // 6 PATIENTS', 'MG/DL')
     n = 288
     hi = max(max(DATA[s]['bg'][:n]) for s in DATA) + 10
     ax = Axes(PX[0] + 20, PX[1] + HEAD + 12, PX[2] - 64, PX[3] - 62, n, 40, hi)
     o += ax.target()
+    t0, t1 = 0.3, 6.8
+    top, bot = PX[1] + HEAD + 1, PX[3] - 1
+    o.append(f'<defs><clipPath id="sweep"><rect x="{ax.x0 - 4}" y="{top}" width="{ax.x1 - ax.x0 + 8}" '
+             f'height="{bot - top}" {a.reveal(t0, t1, P)}/></clipPath></defs>')
+    o.append(f'<g clip-path="url(#sweep)"><g {a.fade([(0, 1), (8.4, 1), (8.9, 0)], 0, P)}>')
     for s in ('7', '11', '23', '5', '101'):
         o.append(poly([(ax.x(i), ax.y(v)) for i, v in enumerate(DATA[s]['bg'][:n])], DIM, 1.4,
                       'stroke-opacity="0.55"'))
@@ -177,9 +182,20 @@ def sim_banner():
         if ins[i] > 0:
             h = 14 * ins[i] / im
             o.append(f'<rect x="{ax.x(i) - 1:.1f}" y="{base + 1:.1f}" width="3" height="{h:.1f}" fill="#58a6ff"/>')
+    o.append('</g></g>')
     o.append(text(ax.x1 + 8, base - 4, 'CARB', 12, '#f0883e', ls=1))
     o.append(text(ax.x1 + 8, base + 14, 'BOLUS', 12, '#58a6ff', ls=1))
-    return wrap(o)
+    span = ax.x1 - ax.x0
+    cur = [f'<g opacity="0" {a.move([(0, 0, 0, 0), (t0, 0, 0, 1), (t1, span, 0, 1), (t1 + 0.3, span, 0, 0)], P)}>',
+           f'<line x1="{ax.x0}" y1="{top + 4}" x2="{ax.x0}" y2="{bot - 4}" stroke="{FG}" stroke-opacity="0.7" '
+           f'stroke-width="1.5"/>']
+    for h in range(24):
+        ts = t0 + (t1 - t0) * h / 24
+        st = a([(0, 'opacity:0'), (ts, 'opacity:0'), (ts + 0.001, 'opacity:1'),
+                (ts + (t1 - t0) / 24, 'opacity:1'), (ts + (t1 - t0) / 24 + 0.001, 'opacity:0')], 0, P)
+        cur.append(mono(ax.x0 + 8, top + 20, f'{h:02d} H', 13, FG, ls=1, extra=f'opacity="0" {st}'))
+    o += cur + ['</g>']
+    return wrap(o, ''.join(a.css))
 
 
 def fan(seg, ctx, hor, rng):
@@ -192,9 +208,10 @@ def fan(seg, ctx, hor, rng):
 
 
 def ai_banner():
-    o = left('polyphemus-ai','Blood glucose forecasting benchmark and model zoo',
-             ['QUANTILE FAN', '2 H HORIZON', 'EXECUTORCH'])
-    o += frame('CONTEXT 6 H | HORIZON 2 H', 'MG/DL')
+    a, P = Anim(), 8.0
+    o = left('polyphemus-ai', 'Blood glucose forecasting benchmark and model zoo',
+             ['QUANTILE FAN', '2 H HORIZON', 'EXECUTORCH'], live_fan(a), 22)
+    o += frame('CONTEXT 6 H // HORIZON 2 H', 'MG/DL')
     seg = DATA['7']['bg'][140:140 + 96]
     ctx, hor = 72, 24
     ax = Axes(PX[0] + 20, PX[1] + HEAD + 16, PX[2] - 64, PX[3] - 44, ctx + hor, 40, max(300, max(seg) + 20))
@@ -202,16 +219,24 @@ def ai_banner():
     meds, sigs = fan(seg, ctx, hor, random.Random(3))
     xs = [ax.x(ctx - 1 + k) for k in range(hor + 1)]
     bands = ((1.645, 0.16, '90%'), (1.2816, 0.22, '80%'), (0.6745, 0.34, '50%'))
+    nx, out = ax.x(ctx - 1), 7.4
+    o.append(f'<defs><clipPath id="fanclip"><rect x="{nx}" y="{PX[1] + HEAD}" width="{ax.x1 - nx + 2}" '
+             f'height="{PX[3] - PX[1] - HEAD}" {a.reveal(2.5, 4.2, P)}/></clipPath></defs>')
+    o.append(f'<g clip-path="url(#fanclip)"><g {a.fade([(0, 1), (out, 1), (out + 0.3, 0)], 0, P)}>')
     for z, op, _ in bands:
         up = [(x, ax.y(m + z * s)) for x, m, s in zip(xs, meds, sigs)]
         dn = [(x, ax.y(m - z * s)) for x, m, s in zip(xs, meds, sigs)]
         o.append(polygon(up + dn[::-1], ACC, op))
     o.append(poly([(x, ax.y(m)) for x, m in zip(xs, meds)], ACC, 3, 'stroke-dasharray="9 6"'))
+    o.append('</g></g>')
     for k in range(1, hor + 1):
-        o.append(sq(ax.x(ctx - 1 + k), ax.y(seg[ctx - 1 + k]), 4.5, MUTED))
+        o.append(sq(ax.x(ctx - 1 + k), ax.y(seg[ctx - 1 + k]), 4.5, MUTED, appear(a, 4.4 + 0.07 * k, out, P)))
     for i in range(ctx):
-        o.append(sq(ax.x(i), ax.y(seg[i]), 5.5, FG))
-    o += ax.now(ctx - 1, '-6 H', '+2 H')
+        o.append(sq(ax.x(i), ax.y(seg[i]), 5.5, FG, appear(a, 0.2 + 0.03 * i, out, P)))
+    o.append(f'<g {appear(a, 2.35, out, P)}>')
+    o += ax.now(ctx - 1, '-6 H', '+2 H')[:2]
+    o.append('</g>')
+    o += ax.now(ctx - 1, '-6 H', '+2 H')[2:]
     lx, ly = PX[0] + 300, PX[1] + 28
     for _, op, lab in bands:
         o.append(f'<rect x="{lx}" y="{ly - 12}" width="14" height="14" fill="{ACC}" fill-opacity="{op * 2:.2f}"/>')
@@ -219,7 +244,7 @@ def ai_banner():
         lx += 74
     o.append(sq(lx + 6, ly - 5, 5, MUTED))
     o.append(text(lx + 17, ly, 'TRUTH', 14, MUTED, ls=1))
-    return wrap(o)
+    return wrap(o, ''.join(a.css))
 
 
 LOOP = 8.0
@@ -244,7 +269,7 @@ class Anim:
     def __init__(self):
         self.names, self.css = {}, []
 
-    def __call__(self, stops, delay=0.0, period=LOOP):
+    def __call__(self, stops, delay=0.0, period=LOOP, extra=''):
         stops = sorted(stops)
         if stops[0][0] > 0:
             stops.insert(0, (0.0, stops[0][1]))
@@ -254,13 +279,50 @@ class Anim:
         if body not in self.names:
             self.names[body] = f'k{len(self.names)}'
             self.css.append(f'@keyframes {self.names[body]}{{{body}}}')
-        return f'style="animation:{self.names[body]} {period}s linear {delay:.2f}s infinite both"'
+        return f'style="animation:{self.names[body]} {period}s linear {delay:.2f}s infinite both{extra}"'
 
-    def fade(self, pts, delay=0.0):
-        return self([(t, f'opacity:{v}') for t, v in pts], delay)
+    def fade(self, pts, delay=0.0, period=LOOP):
+        return self([(t, f'opacity:{v}') for t, v in pts], delay, period)
 
-    def move(self, pts):
-        return self([(t, f'opacity:{o};transform:translate({x:.1f}px,{y:.1f}px)') for t, x, y, o in pts])
+    def move(self, pts, period=LOOP):
+        return self([(t, f'opacity:{o};transform:translate({x:.1f}px,{y:.1f}px)') for t, x, y, o in pts], 0, period)
+
+    def reveal(self, t0, t1, period, axis='X'):
+        return self([(0, f'transform:scale{axis}(0)'), (t0, f'transform:scale{axis}(0)'),
+                     (t1, f'transform:scale{axis}(1)')], 0, period,
+                    ';transform-box:fill-box;transform-origin:left')
+
+
+def breathe(a):
+    return a([(0, 'opacity:0.35'), (1.6, 'opacity:1'), (3.2, 'opacity:0.35')], 0, 3.2)
+
+
+def drift(a):
+    return a([(0, 'transform:translate(0px,0px)'), (1.333, 'transform:translate(0px,2px)')], 0, 1.333)
+
+
+def about(cx, cy, tf):
+    return f'transform:translate({cx}px,{cy}px) {tf} translate({-cx}px,{-cy}px)'
+
+
+def live_cube(a):
+    spin = a([(0, about(16, 16.5, 'rotate(0deg)')), (5.0, about(16, 16.5, 'rotate(0deg)')),
+              (5.3, about(16, 16.5, 'rotate(200deg) scale(0.86)')), (5.6, about(16, 16.5, 'rotate(360deg)')),
+              (6.0, about(16, 16.5, 'rotate(360deg)'))], 0, 6.0).replace('linear', 'ease-in-out')
+    flash = a([(0, 'opacity:1'), (5.55, 'opacity:1'), (5.65, 'opacity:0.3'), (5.8, 'opacity:1')], 0, 6.0)
+    shade = a([(0, 'opacity:1'), (5.0, 'opacity:1'), (5.3, 'opacity:0.25'), (5.6, 'opacity:1')], 0, 6.0)
+    return logos.sim('lc', {'glow': breathe(a), 'stripes': drift(a), 'body': spin, 'top': flash,
+                            'right': shade})
+
+
+def live_fan(a):
+    fan = a([(0, about(13, 16, 'scale(1,1)')), (1.5, about(13, 16, 'scale(1,0.72)')),
+             (3.0, about(13, 16, 'scale(1,1)'))], 0, 3.0).replace('linear', 'ease-in-out')
+    hooks = {'glow': breathe(a), 'stripes': drift(a), 'fan': fan}
+    for k in range(3):
+        hooks[f'dot{k}'] = a.fade([(0, 0.25), (0.3 + 0.35 * k, 0.25), (0.45 + 0.35 * k, 1), (2.4, 1), (2.7, 0.25)],
+                                  0, 3.0)
+    return logos.ai('lf', hooks)
 
 
 def mono(x, y, s, size, fill, anchor='start', ls=0.0, extra=''):
@@ -328,7 +390,7 @@ def live_eye(a):
 def droid_banner():
     a, rng = Anim(), random.Random(9)
     o = left('Polyphemus', 'A private health app for Android',
-             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'], live_eye(a), big=True)
+             ['END-TO-END ENCRYPTED', 'HEALTH ANALYSIS'], live_eye(a), 26)
     y0, y1 = 272, 586
     dev, srv = (72, 612), (680, 1208)
     for (x0, x1), lab, col in ((dev, 'DEVICE', CYAN), (srv, 'SERVER', MUTED)):
